@@ -1,0 +1,2004 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Duel Chess</title>
+<meta name="description" content="Chess for two, at one table or on two devices, with a record of every game and lessons made from your own moves.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1c1b2e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Duel Chess">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/icon-180.png">
+<link rel="icon" type="image/png" href="./icons/icon-192.png">
+<style>
+@font-face{font-family:"Lilita One";font-weight:400;font-display:swap;src:url(./fonts/lilita-one-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:Nunito;font-weight:600;font-display:swap;src:url(./fonts/nunito-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:Nunito;font-weight:800;font-display:swap;src:url(./fonts/nunito-latin-800-normal.woff2) format("woff2")}
+:root{--blue:#2457e6;--blue-dim:#17399b;--coral:#ff6a4d;--coral-dim:#d9573e;--coral-ink:#2b0d05;--light:#fff4e3;--dark:#7fb7d9;--ink:#1c1b2e;--yellow:#ffd23a;--paper:#fffdf8;--big:"Lilita One",system-ui,sans-serif;--text:Nunito,system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{color-scheme:light;background:var(--light);color:var(--ink);font:600 16px/1.4 var(--text);overflow:hidden;-webkit-user-select:none;user-select:none}
+[hidden]{display:none!important}
+button{font:800 16px var(--text);min-height:48px;min-width:48px;padding:0 18px;border:0;border-radius:24px;background:var(--paper);color:var(--ink);cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.45;cursor:default}
+button:active:not(:disabled){transform:translateY(2px)}
+:focus-visible{outline:4px solid var(--yellow);outline-offset:2px}
+button.yellow{background:var(--yellow)}
+button.ink{background:var(--ink);color:#fff}
+h1,h2,h3{font-family:var(--big);font-weight:400;line-height:1.1;margin:0}
+p{margin:0}
+input,textarea{font:600 16px var(--text);color:var(--ink);-webkit-user-select:text;user-select:text}
+svg.piece{display:block;width:100%;height:100%}
+.blue{--team:var(--blue);--team-dim:var(--blue-dim);--on:#fff;--on-dim:#fff}
+.coral{--team:var(--coral);--team-dim:var(--coral-dim);--on:var(--coral-ink);--on-dim:var(--coral-ink)}
+
+.screen{position:fixed;inset:0;display:flex;flex-direction:column}
+
+/* home */
+#s-home{flex-direction:column}
+.half{flex:1 1 0;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--team);color:var(--on);overflow:hidden;text-align:center}
+.half.coral{padding:env(safe-area-inset-top) env(safe-area-inset-right) 56px env(safe-area-inset-left)}
+.half.blue{padding:100px env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.half h2{font-size:clamp(28px,6vh,56px)}
+.score{font:400 clamp(72px,19vh,220px)/.95 var(--big)}
+.deco{position:absolute;width:clamp(90px,24vmin,230px);aspect-ratio:1;pointer-events:none;opacity:.95}
+.deco.a{left:-2%;bottom:40px;transform:rotate(-14deg)}
+.deco.b{right:0;top:18%;transform:rotate(12deg)}
+.half.blue .deco.a{left:auto;right:calc(14px + env(safe-area-inset-right));bottom:calc(52px + env(safe-area-inset-bottom));transform:rotate(9deg)}
+.half.blue .deco.b{right:auto;left:-3%;top:132px;transform:rotate(-12deg)}
+#centre{position:absolute;left:50%;top:50%;transform:translate(-50%,-44px);width:min(440px,calc(100% - 32px));display:flex;flex-direction:column;align-items:center;gap:10px;z-index:2}
+#bPlay{font:400 34px var(--big);height:88px;width:100%;border-radius:44px;background:var(--yellow);box-shadow:0 6px 0 var(--ink)}
+.row{display:flex;gap:10px;width:100%;flex-wrap:wrap}
+.row>button{flex:1 1 0;white-space:nowrap;padding:0 10px}
+#draws{font-size:15px;font-weight:800;min-height:21px}
+#fact{position:absolute;left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));font-size:15px;font-weight:800;z-index:1}
+#bMenu{position:absolute;right:calc(10px + env(safe-area-inset-right));top:calc(10px + env(safe-area-inset-top));z-index:3;font-size:14px;min-height:44px;padding:0 16px;background:var(--ink);color:#fff}
+#hint{position:absolute;left:10px;right:10px;top:calc(62px + env(safe-area-inset-top));max-width:460px;margin:0 auto;z-index:3;background:var(--paper);border-radius:16px;padding:2px 2px 2px 14px;display:flex;align-items:center;gap:8px;font-weight:800;font-size:14px}
+#hint span{flex:1}
+#hint button{min-height:44px;font-size:14px;background:#f7e0b5}
+@media (orientation:landscape){
+  #s-home{flex-direction:row}
+  .half.coral,.half.blue{padding:0 0 170px}
+  #centre{transform:translate(-50%,0);top:auto;bottom:calc(52px + env(safe-area-inset-bottom))}
+  .deco.b{top:8%}.half.blue .deco.b{top:8%}
+}
+@media (orientation:landscape) and (max-height:500px){
+  #bPlay{height:60px;font-size:26px}.score{font-size:80px}.half.coral,.half.blue{padding-bottom:160px}
+  #centre{bottom:36px}#fact{bottom:6px}.deco{width:80px}
+}
+
+/* play */
+#s-play{align-items:center;justify-content:center;background:var(--ink)}
+.panel{flex:1 1 0;align-self:stretch;display:flex;flex-direction:column;gap:6px;background:var(--team-dim);color:var(--on-dim);padding:10px 14px;overflow:hidden;min-height:0;position:relative}
+.panel.turn{background:var(--team);color:var(--on)}
+#p-top{padding-top:calc(10px + env(safe-area-inset-bottom))}
+#p-bot{padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+.panel.rot{transform:rotate(180deg)}
+.phead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pname{font:400 28px var(--big)}
+.badge{background:var(--yellow);color:var(--ink);border-radius:14px;padding:2px 12px;font-weight:800;font-size:14px}
+.clock{margin-left:auto;font:400 46px/1 var(--big);font-variant-numeric:tabular-nums;padding:2px 10px;border-radius:14px}
+.clock.low{background:var(--yellow);color:var(--ink);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.6}}
+.caps{display:flex;flex-wrap:wrap;align-items:center;min-height:26px;flex:none}
+.caps i{width:24px;height:24px;margin-right:-4px}
+.caps b{margin-left:10px;font:400 20px var(--big)}
+.lastmove{font-weight:800;font-size:17px;flex:none}
+.warn{background:var(--yellow);color:var(--ink);border-radius:12px;padding:4px 10px;font-weight:800;flex:none}
+.moves{flex:1;overflow-y:auto;min-height:0;background:var(--paper);color:var(--ink);border-radius:14px;padding:6px 0;touch-action:pan-y}
+.mv{display:grid;grid-template-columns:34px 58px minmax(0,1fr);gap:4px;padding:2px 10px;font-size:13px;align-items:baseline}
+.mv b{font-size:15px}
+.mv.cur{background:var(--yellow)}
+button.mv{width:100%;border-radius:0;background:none;text-align:left;font-weight:600;min-height:44px;align-items:center}
+button.mv.cur{background:var(--yellow)}
+.ctrls{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto;flex:none}
+.ctrls button{flex:1 1 auto;padding:0 12px;font-size:15px}
+.phrases{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;flex:none}
+.phrases button{font-size:13px;padding:0 2px;min-height:44px}
+.bubble{background:var(--paper);color:var(--ink);border-radius:16px 16px 16px 4px;padding:4px 12px;font-weight:800;font-size:15px}
+.ask{background:var(--paper);color:var(--ink);border-radius:16px;padding:8px 10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-weight:800;flex:none}
+.ask span{flex:1 1 100%}
+.ask button{flex:1 1 0;min-height:44px;padding:0 8px}
+.ask button:not(.yellow){background:#f7e0b5}
+#net{font-size:13px;font-weight:800;flex:none}
+#s-play.land{flex-direction:row}
+#s-play.land .panel{padding:12px 10px}
+#s-play.land .clock{margin-left:0;width:100%;text-align:center}
+#s-play.land .mv{grid-template-columns:28px minmax(0,1fr);row-gap:0;padding:4px 8px}
+#s-play.land .mv span:last-child{grid-column:2}
+#s-play.apart{justify-content:flex-start;--team:var(--ink)}
+#s-play.apart .panel{flex:none}
+#s-play.apart #p-top{padding-top:calc(10px + env(safe-area-inset-top));padding-bottom:8px}
+#s-play.apart #p-bot{padding-bottom:8px}
+#s-play.apart .under{flex:1;align-self:stretch;min-height:0;display:flex;flex-direction:column;padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+#s-play.apart.land{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;justify-content:stretch;align-items:stretch}
+#s-play.apart.land #boardbox{grid-column:1;grid-row:1/4;align-self:center}
+#s-play.apart.land #p-top{grid-column:2;grid-row:1}
+#s-play.apart.land .under{grid-column:2;grid-row:2}
+#s-play.apart.land #p-bot{grid-column:2;grid-row:3}
+
+#s-play.apart.land .clock{width:auto;margin-left:auto;font-size:30px}
+#s-play.apart.land .panel{padding-top:6px;padding-bottom:6px;gap:4px}
+#s-play.apart.land .pname{font-size:22px}
+@media (max-height:500px){
+  #s-play.apart.land .caps{min-height:0}
+  #s-play.apart.land .phrases button,#s-play.apart.land .ctrls button{min-height:44px}
+}
+
+.pcol{display:contents}
+.panel>.moves{order:1}
+.panel .ctrls{order:2}
+.panel.wide{flex-direction:row;gap:12px}
+.panel.wide .pcol{display:flex;flex-direction:column;gap:6px;flex:1 1 0;min-height:0}
+.panel.wide>.moves{flex:0 0 44%;order:0}
+
+/* first run */
+#s-gate{overflow-y:auto;background:var(--blue);color:#fff;text-align:center}
+.gtop{background:var(--coral);color:var(--coral-ink);padding:calc(18px + env(safe-area-inset-top)) 16px 18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;flex:1 0 auto;min-height:200px}
+.gtop h1{font-size:clamp(40px,9vmin,72px)}
+.gtop .art{display:flex;width:clamp(180px,40vmin,300px)}
+.gtop .art>div{flex:1;aspect-ratio:1}
+.gbody{flex:1.4 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px 16px calc(20px + env(safe-area-inset-bottom))}
+.gbody>*{width:100%;max-width:420px}
+.gbody h2{font-size:30px}
+#code{font:400 26px var(--big);letter-spacing:1px;text-align:center;height:64px;border:0;border-radius:20px;background:var(--paper);color:var(--ink);text-transform:uppercase}
+.gbody .err{background:var(--yellow);color:var(--ink);border-radius:14px;padding:8px 12px;font-weight:800}
+.gbody button{min-height:56px;font-size:18px}
+.gbody button.blue{box-shadow:0 0 0 3px #fff}
+.gbody button.blue,.gbody button.coral{background:var(--team);color:var(--on)}
+.field-in{width:100%;height:48px;border:0;border-radius:14px;padding:0 12px;background:var(--paper)}
+.box a{color:var(--ink);font-weight:800;display:inline-block;padding:12px 0;min-height:44px}
+
+/* board */
+#boardbox{width:var(--board);height:var(--board);flex:none}
+.board{position:relative;width:100%;height:100%;touch-action:none}
+.squares{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);width:100%;height:100%}
+.sq{position:relative;background:var(--light)}
+.sq.d{background:var(--dark)}
+.sq.last{background:#ffe58f}.sq.d.last{background:#d9c85c}
+.sq.sel,.sq.hint{background:var(--yellow)}
+.sq.chk{background:#ff4a3d}
+.sq.t::after{content:"";position:absolute;left:35%;top:35%;width:30%;height:30%;border-radius:50%;background:#1c1b2e66}
+.sq.t.cap::after{left:4%;top:4%;width:92%;height:92%;background:none;border:5px solid #1c1b2e88}
+.co{position:absolute;font-size:13px;font-weight:800;line-height:1;color:#1c1b2e;pointer-events:none}
+.co.f{right:2px;bottom:1px}.co.r{left:2px;top:2px}
+#boardbox,.boardwrap{container-type:inline-size}
+.edge{display:none;position:absolute;font-size:13px;font-weight:800;line-height:1;color:var(--ink);pointer-events:none}
+.edge span{flex:1;display:flex;align-items:center;justify-content:center}
+.edge.ranks{right:100%;top:0;bottom:0;width:16px;flex-direction:column}
+.edge.files{left:0;right:0;top:100%;height:18px}
+@container (max-width:447.9px){
+  .co{display:none}
+  .boardwrap .board{margin-left:16px;width:calc(100% - 16px);height:calc(100% - 18px)}
+  .boardwrap .edge{display:flex}
+}
+.pieces{position:absolute;inset:0;pointer-events:none}
+.pc{position:absolute;left:0;top:0;width:12.5%;height:12.5%;transition:transform .16s ease-out}
+.pc>div{width:100%;height:100%;padding:2%}
+.pc.turned>div{transform:rotate(180deg)}
+.pc.drag{transition:none;z-index:5}
+.pc.pop{animation:pop .2s forwards}
+@keyframes pop{40%{scale:1.3}100%{scale:0;opacity:0}}
+
+/* other pages */
+#s-page{overflow-y:auto;display:block;background:var(--light);padding:0 0 calc(30px + env(safe-area-inset-bottom))}
+.top{display:flex;align-items:center;gap:12px;background:var(--ink);color:#fff;padding:calc(10px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 10px calc(14px + env(safe-area-inset-left))}
+.top h1{font-size:28px;flex:1}
+.wrap{max-width:720px;margin:0 auto;padding:14px calc(14px + env(safe-area-inset-right)) 0 calc(14px + env(safe-area-inset-left));display:flex;flex-direction:column;gap:14px}
+.flat{background:var(--paper);border-radius:20px;padding:16px}
+.field{background:var(--team);color:var(--on);border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:10px}
+.field h2{font-size:30px}
+.field h3{font-size:19px;margin-top:4px}
+.h2h{display:flex;height:52px;border-radius:26px;overflow:hidden;font:400 24px var(--big);background:var(--paper)}
+.h2h span{display:flex;align-items:center;justify-content:center;flex:1 0 auto;padding:0 14px;white-space:nowrap}
+.h2h .blue,.h2h .coral{background:var(--team);color:var(--on)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chips button[aria-pressed=true]{background:var(--ink);color:#fff}
+.gamerow{display:flex;width:100%;text-align:left;border-radius:18px;padding:0;overflow:hidden;font-weight:600;min-height:76px}
+.gamerow i{width:16px;flex:none;background:var(--team,#b9b6c9)}
+.gamerow.draw i{background:var(--yellow)}
+.gamerow div{padding:10px 14px;flex:1}
+.gamerow b{display:block;font:400 21px var(--big)}
+.tag{display:inline-block;background:var(--yellow);border-radius:10px;padding:0 8px;font-weight:800;font-size:13px;margin-left:6px}
+.empty{text-align:center;padding:40px 20px;display:flex;flex-direction:column;gap:14px;align-items:center}
+.empty .art{width:120px;height:120px}
+.boardwrap{width:min(100%,calc(100vh - 340px),560px);min-width:min(100%,300px);aspect-ratio:1;margin:0 auto}
+.stepper{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+#s-page .row>button:not(.yellow):not(.ink),#s-page .stepper button,#s-page .chips button:not([aria-pressed=true]),#s-page .wrap>button:not(.gamerow){background:#f7e0b5}
+.slider{position:relative}
+.slider input{width:100%;height:44px;margin:0;accent-color:var(--ink)}
+.marks{position:relative;height:44px;margin:0 8px}
+.marks button{position:absolute;top:0;width:44px;height:44px;min-height:44px;min-width:44px;margin-left:-22px;background:none;padding:0}
+.marks button::after{content:"";display:block;width:16px;height:16px;border-radius:50%;background:var(--team);margin:0 auto;border:2px solid var(--ink)}
+.eval{display:flex;height:16px;border-radius:8px;overflow:hidden;background:#ddd}
+.eval span{background:var(--team);transition:width .2s}
+textarea{width:100%;min-height:80px;border:0;border-radius:14px;padding:12px;background:var(--light);resize:vertical}
+.puzzlebtn{display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;gap:10px}
+.star{color:var(--ink);background:var(--yellow);border-radius:12px;padding:0 10px;font-size:14px;white-space:nowrap}
+.say{font-weight:800;font-size:18px;min-height:26px}
+.about{background:#ffffff26;border-radius:14px;padding:8px 12px;font-size:15px}
+.turned-page{transform:rotate(180deg)}
+.small{font-size:14px}
+
+/* sheets, overlays */
+#sheet{position:fixed;inset:0;z-index:30;background:#1c1b2ecc;display:flex;align-items:flex-end;justify-content:center}
+#sheet.rot{transform:rotate(180deg)}
+.box{background:var(--light);width:100%;max-width:520px;max-height:94%;overflow-y:auto;border-radius:28px 28px 0 0;padding:20px 18px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;touch-action:pan-y}
+@media (min-width:600px){#sheet{align-items:center}.box{border-radius:28px}}
+.box h2{font-size:30px}
+.seg{display:flex;gap:8px;flex-wrap:wrap}
+.seg button{flex:1 1 0;padding:0 6px;white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+.seg button.blue[aria-pressed=true],.seg button.coral[aria-pressed=true]{background:var(--team);color:var(--on)}
+.label{font-weight:800}
+.seg.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ @media (max-height:900px){.box{gap:7px;padding-top:14px}.box button{min-height:44px}.box h2{font-size:26px}}
+.promo{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.promo button{height:80px;padding:6px;border-radius:18px}
+#result{position:fixed;inset:0;z-index:25;display:flex;flex-direction:column;overflow:hidden}
+#result .rhalf{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:12px;padding:16px;background:var(--team,var(--yellow));color:var(--on,var(--ink));overflow:hidden}
+#result .rot{transform:rotate(180deg)}
+#result{background:var(--team,var(--yellow))}
+#result .kings{flex:none;display:flex;justify-content:center;align-items:center;pointer-events:none}
+#result .kings>div{width:clamp(96px,28vmin,240px);aspect-ratio:1}
+#result .kings.two>div{width:clamp(84px,21vmin,180px)}
+#result.one{justify-content:center}
+#result.one .rhalf{flex:0 0 auto}
+@media (max-height:500px){#result .kings>div{width:84px}}
+#result h2{font-size:clamp(30px,6.5vmin,56px)}
+#result p{font-size:18px;font-weight:800;max-width:460px}
+#result .actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+#result.land{flex-direction:row}
+#confetti{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:26}
+#banner{position:fixed;left:10px;right:10px;top:calc(8px + env(safe-area-inset-top));max-width:520px;margin:0 auto;z-index:20;background:var(--yellow);border-radius:20px;padding:10px 12px;display:flex;align-items:center;gap:10px;font-weight:800;box-shadow:0 6px 0 var(--ink)}
+#banner span{flex:1}
+#toast{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;background:var(--ink);color:#fff;border-radius:18px;padding:12px 18px;font-weight:800;max-width:min(420px,92%);text-align:center;pointer-events:none}
+#toast.rot{transform:translate(-50%,-50%) rotate(180deg)}
+#save{position:fixed;left:calc(8px + env(safe-area-inset-left));top:calc(8px + env(safe-area-inset-top));z-index:4;font-size:13px;font-weight:800;background:var(--paper);border-radius:12px;padding:3px 10px;max-width:calc(100% - 110px)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<div class="screen" id="s-home">
+  <div class="half coral"><div class="deco a" id="deco1"></div><div class="deco b" id="deco2"></div>
+    <h2 id="nameCoral">Coral</h2><div class="score" id="scoreCoral">0</div></div>
+  <div class="half blue"><div class="deco a" id="deco3"></div><div class="deco b" id="deco4"></div>
+    <div class="score" id="scoreBlue">0</div><h2 id="nameBlue">Blue</h2><div id="draws"></div><div id="fact">Your first finished game goes on the board</div></div>
+  <div id="centre">
+    <button id="bPlay" data-act="play">Play</button>
+    <div class="row">
+      <button data-act="new" id="bNew" hidden>New game</button>
+      <button data-act="games">Games</button>
+      <button data-act="lessons">Lessons</button>
+    </div>
+  </div>
+  <button id="bMenu" data-act="settings">Menu</button>
+  <div id="hint" hidden><span>Tap Share, then Add to Home Screen.</span><button data-act="hideHint">Got it</button></div>
+  <div id="save" hidden></div>
+</div>
+
+<div class="screen" id="s-play" hidden>
+  <section class="panel" id="p-top" aria-label="Top player"></section>
+  <div id="boardbox"></div>
+  <section class="panel" id="p-bot" aria-label="Bottom player"></section>
+  <div class="under" hidden><div class="moves" id="apartMoves"></div></div>
+</div>
+
+<div class="screen" id="s-page" hidden></div>
+<div class="screen" id="s-gate" hidden></div>
+
+<div id="banner" role="status" hidden></div>
+<div id="result" hidden></div>
+<canvas id="confetti" hidden></canvas>
+<div id="sheet" hidden></div>
+<div id="toast" role="status" hidden></div>
+
+<script src="./pieces.js"></script>
+<script src="./chess.js"></script>
+<script src="./coach.js"></script>
+<script src="./store.js"></script>
+<script src="./cloud.js"></script>
+<script>
+'use strict';
+(function () {
+const C = Chess;
+const $ = id => document.getElementById(id);
+const esc = t => String(t === undefined || t === null ? '' : t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const copy = x => JSON.parse(JSON.stringify(x));
+const NAMES = { blue: 'Blue', coral: 'Coral' };
+const TEAM = { blue: '#2457e6', coral: '#ff6a4d' };
+const PLAYERS = ['coral', 'blue'];
+const isPlayer = p => p === 'blue' || p === 'coral';
+const rival = p => (p === 'blue' ? 'coral' : 'blue');
+const colourOf = (g, p) => (g.white === p ? 'w' : 'b');
+const playerOf = (g, c) => (c === 'w' ? g.white : rival(g.white));
+const turnColour = g => (g.moves.length % 2 ? 'b' : 'w');
+const turnPlayer = g => playerOf(g, turnColour(g));
+const path = id => 'games/' + id;
+const moveCount = g => Math.ceil(g.moves.length / 2);
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+const WEEK = 7 * 864e5;
+
+/* ---------- games and saved data ---------- */
+const replays = new Map();
+function replayOf(moves) {
+  const k = moves.join(' ');
+  if (!replays.has(k)) {
+    if (replays.size > 60) replays.clear();
+    replays.set(k, C.replay(moves));
+  }
+  return replays.get(k);
+}
+function validGame(g) {
+  return !!g && Array.isArray(g.moves) && g.moves.every(m => typeof m === 'string') &&
+    isPlayer(g.white) && [null, 'blue', 'coral', 'draw'].includes(g.result) &&
+    !!g.clock && !!g.tc && typeof g.startedAt === 'number' && replayOf(g.moves).hist.length === g.moves.length;
+}
+const store = Store.create({ validate: (p, doc) => !p.startsWith('games/') || validGame(doc) });
+const allGames = () => store.list('games').filter(validGame).sort((a, b) => b.startedAt - a.startedAt);
+const finished = () => allGames().filter(g => g.result);
+const practice = () => store.list('practice');
+
+const DEFAULTS = { v: 1, mode: 'table', tc: { min: 10, inc: 0, extra: 0 }, apartTc: { min: 0, inc: 0, extra: 0 }, flip: true, sound: true };
+const settings = () => Object.assign({}, DEFAULTS, store.get('settings/main'));
+const saveSettings = patch => store.set('settings/main', Object.assign(settings(), patch, { updatedAt: Date.now() }), { delay: 1500 });
+/* ---------- the two sides ---------- */
+/* settings/family holds the display names; they end up in HTML, so markup characters are dropped. */
+const cleanName = (x, standard) => String(x || '').replace(/[<>&"`]/g, '').replace(/'/g, '\u2019').trim().slice(0, 14) || standard;
+function family() {
+  const f = store.get('settings/family') || {};
+  const level = f.level || {};
+  return {
+    names: { blue: cleanName(f.names && f.names.blue, 'Blue'), coral: cleanName(f.names && f.names.coral, 'Coral') },
+    level: { blue: level.blue === 'simple' ? 'simple' : 'full', coral: level.coral === 'full' ? 'full' : 'simple' },
+    usualWinner: isPlayer(f.usualWinner) ? f.usualWinner : null
+  };
+}
+function syncNames() {
+  Object.assign(NAMES, family().names);
+  $('nameBlue').textContent = NAMES.blue;
+  $('nameCoral').textContent = NAMES.coral;
+}
+/* who gets extra time: the side that does not usually win */
+const helped = () => (family().usualWinner ? rival(family().usualWinner) : 'coral');
+
+/* `device`: who plays on this device (a side or 'both'). `seat`: who is holding it for a game apart. */
+let device = store.local('device') || null;
+const me = () => (isPlayer(device) ? device : store.local('seat') || null);
+function setSide(p) {
+  if (isPlayer(p)) store.setLocal('seat', p);
+  if (p === 'both' || device !== 'both') { device = p; store.setLocal('device', p); }
+}
+
+/* ---------- the game server ---------- */
+const CODE_KEY = 'duelchess.code';
+const readKey = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const writeKey = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* blocked */ } };
+let db = null, dbState = 'loading', familyCode = null;
+const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const familyLink = () => location.origin + location.pathname + '#f=' + familyCode;
+/* In a browser tab the code stays in the address, because an iOS Home Screen app opens that address with empty storage. */
+function keepInAddress() {
+  if (familyCode && !standalone && location.hash !== '#f=' + familyCode) history.replaceState(history.state, '', '#f=' + familyCode);
+}
+function connect(code, cloud) {
+  if (familyCode && familyCode !== code) store.forget();
+  familyCode = code;
+  writeKey(CODE_KEY, code);
+  keepInAddress();
+  if (db) { location.reload(); return; }
+  db = cloud || Cloud.create(code);
+  dbState = 'on';
+  store.attach(db);
+}
+function playLocally() {
+  dbState = 'off';
+  store.setLocal('localOnly', true);
+  store.attach(null);
+}
+
+/* ---------- sound and screen ---------- */
+let audio = null;
+function unlockAudio() {
+  try {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch (e) { audio = null; }
+}
+function sound(kind) {
+  if (!audio || !settings().sound) return;
+  const notes = { move: [[320, 0, .07]], capture: [[220, 0, .08], [150, .05, .1]], check: [[620, 0, .1], [830, .1, .14]], win: [[523, 0, .14], [659, .13, .14], [784, .26, .14], [1047, .39, .35]] }[kind] || [];
+  for (const [freq, at, length] of notes) {
+    const osc = audio.createOscillator(), gain = audio.createGain(), t = audio.currentTime + at;
+    osc.type = kind === 'capture' ? 'square' : 'triangle';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(kind === 'capture' ? .08 : .18, t);
+    gain.gain.exponentialRampToValueAtTime(.001, t + length);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(t); osc.stop(t + length);
+  }
+}
+let wakeLock = null;
+async function keepAwake() {
+  try { if (navigator.wakeLock && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } }
+  catch (e) { wakeLock = null; }
+}
+let toastTimer;
+function toast(message, rotated) {
+  const t = $('toast');
+  t.textContent = message;
+  t.className = rotated ? 'rot' : '';
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+}
+
+/* ---------- board ---------- */
+class Board {
+  constructor(host, handlers) {
+    this.handlers = handlers || {};
+    this.pieces = new Map();
+    this.opts = {};
+    host.innerHTML = '<div class="board"><div class="squares"></div><div class="pieces"></div><div class="edge ranks" aria-hidden="true"></div><div class="edge files" aria-hidden="true"></div></div>';
+    this.el = host.firstChild;
+    this.squares = this.el.firstChild;
+    this.layer = this.el.children[1];
+    for (let v = 0; v < 64; v++) this.squares.appendChild(document.createElement('div'));
+    this.listen();
+  }
+  view(sq) { return this.opts.flip ? 63 - sq : sq; }
+  place(el, sq) { const v = this.view(sq); el.style.transform = `translate(${v % 8 * 100}%,${Math.floor(v / 8) * 100}%)`; }
+  square(target) { const el = target && target.closest && target.closest('.sq'); return el && this.squares.contains(el) ? Number(el.dataset.sq) : -1; }
+  draw(state, o) {
+    const flipped = this.opts.flip !== o.flip;
+    this.opts = o;
+    for (let v = 0; v < 64; v++) {
+      const sq = o.flip ? 63 - v : v, f = v % 8, r = Math.floor(v / 8), el = this.squares.children[v];
+      let cls = 'sq' + ((f + r) % 2 ? ' d' : '');
+      if (o.last && o.last.includes(sq)) cls += ' last';
+      if (o.sel === sq) cls += ' sel';
+      if (o.check === sq) cls += ' chk';
+      if (o.hint && o.hint.includes(sq)) cls += ' hint';
+      if (o.targets && o.targets.includes(sq)) cls += state.b[sq] ? ' t cap' : ' t';
+      el.className = cls;
+      el.dataset.sq = sq;
+      el.setAttribute('aria-label', C.sqName(sq) + (state.b[sq] ? ` ${state.b[sq] === state.b[sq].toUpperCase() ? 'white' : 'black'} ${C.NAME[state.b[sq].toUpperCase()]}` : ''));
+      const file = r === 7 ? `<span class="co f">${C.sqName(sq)[0]}</span>` : '';
+      const rank = f === 0 ? `<span class="co r">${C.sqName(sq)[1]}</span>` : '';
+      el.innerHTML = file + rank;
+    }
+    const labels = a => (o.flip ? a.slice().reverse() : a).map(x => `<span>${x}</span>`).join('');
+    this.el.children[2].innerHTML = labels(['8', '7', '6', '5', '4', '3', '2', '1']);
+    this.el.children[3].innerHTML = labels(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
+    if (flipped) { this.layer.textContent = ''; this.pieces.clear(); }
+    if (o.animate && !flipped) this.slide(o.animate);
+    for (let sq = 0; sq < 64; sq++) {
+      const p = state.b[sq];
+      let item = this.pieces.get(sq);
+      if (!p) { if (item) { item.el.remove(); this.pieces.delete(sq); } continue; }
+      const colour = C.colorOf(p), team = o.team(colour), turned = !!(o.turned && o.turned(colour));
+      const code = p + team + turned;
+      if (!item) {
+        item = { el: document.createElement('div'), code: '' };
+        item.el.className = 'pc';
+        this.layer.appendChild(item.el);
+        this.pieces.set(sq, item);
+      }
+      if (item.code !== code) {
+        item.code = code;
+        item.el.innerHTML = `<div>${pieceSVG(p.toUpperCase(), colour, team)}</div>`;
+        item.el.dataset.piece = p;
+      }
+      item.el.classList.toggle('turned', turned);
+      item.el.classList.remove('drag');
+      item.el.dataset.sq = C.sqName(sq);
+      this.place(item.el, sq);
+    }
+  }
+  slide(m) {
+    const item = this.pieces.get(m.from);
+    if (!item) return;
+    const captured = m.ep !== undefined ? m.ep : m.to;
+    const victim = this.pieces.get(captured);
+    if (victim && captured !== m.from) {
+      victim.el.classList.add('pop');
+      setTimeout(() => victim.el.remove(), 220);
+      this.pieces.delete(captured);
+    }
+    this.pieces.delete(m.from);
+    this.pieces.set(m.to, item);
+    if (m.rook) {
+      const rook = this.pieces.get(m.rook[0]);
+      if (rook) { this.pieces.delete(m.rook[0]); this.pieces.set(m.rook[1], rook); }
+    }
+  }
+  listen() {
+    let drag = null;
+    this.squares.addEventListener('pointerdown', e => {
+      const sq = this.square(e.target);
+      if (sq < 0 || !this.handlers.down) return;
+      e.preventDefault();
+      const canDrag = this.handlers.down(sq);
+      drag = canDrag ? { sq, x: e.clientX, y: e.clientY, item: this.pieces.get(sq), moved: false } : null;
+      try { this.squares.setPointerCapture(e.pointerId); } catch (err) { /* not supported */ }
+    });
+    this.squares.addEventListener('pointermove', e => {
+      if (!drag || !drag.item) return;
+      let dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 8) return;
+      drag.moved = true;
+      if (this.opts.rotated) { dx = -dx; dy = -dy; }
+      const v = this.view(drag.sq), size = this.el.offsetWidth / 8;
+      drag.item.el.classList.add('drag');
+      drag.item.el.style.transform = `translate(${v % 8 * size + dx}px,${Math.floor(v / 8) * size + dy}px)`;
+    });
+    const end = e => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      if (!d.moved || !d.item) return;
+      d.item.el.classList.remove('drag');
+      const to = this.square(document.elementFromPoint(e.clientX, e.clientY));
+      if (e.type === 'pointerup' && to >= 0 && to !== d.sq && this.handlers.drop(d.sq, to)) return;
+      this.place(d.item.el, d.sq);
+    };
+    this.squares.addEventListener('pointerup', end);
+    this.squares.addEventListener('pointercancel', end);
+  }
+}
+
+/* How a move looks on the board: used to slide pieces. */
+function animationFor(h) {
+  const a = { from: h.from, to: h.to };
+  if (h.castle) a.rook = h.castle === 'K' ? [h.to + 1, h.to - 1] : [h.to - 2, h.to + 1];
+  if (h.piece === 'P' && h.cap && Math.abs(h.to - h.from) !== 16 && h.ep !== undefined) a.ep = h.ep;
+  return a;
+}
+function lastAnimation(replay) {
+  const h = replay.hist[replay.hist.length - 1];
+  if (!h) return null;
+  const before = replay.states[replay.states.length - 2];
+  const ep = h.piece === 'P' && h.cap && !before.b[h.to] ? h.to + (h.color === 'w' ? 8 : -8) : undefined;
+  return animationFor(Object.assign({}, h, { ep }));
+}
+
+/* ---------- views (kept in memory; the address never changes, so Back works and the code stays) ---------- */
+let view = { name: 'home' };
+
+function go(name, params) {
+  if (view.name === 'play' && name !== 'play') leavePlay();
+  if (view.name === 'review') stopAutoplay();
+  const same = view.name === name && view.id === (params && params.id);
+  view = Object.assign({ name }, params);
+  if (!same) history.pushState({ view: { name, id: view.id } }, '', location.href);
+  show();
+}
+function show() {
+  closeSheet();
+  if (view.name !== 'play') $('result').hidden = true;
+  $('s-gate').hidden = view.name !== 'gate';
+  $('s-home').hidden = view.name !== 'home';
+  $('s-play').hidden = view.name !== 'play';
+  $('s-page').hidden = ['home', 'play', 'gate'].includes(view.name);
+  refresh();
+  if (!$('s-page').hidden) $('s-page').scrollTop = 0;
+}
+addEventListener('popstate', e => {
+  if (view.name === 'gate') return;
+  const to = (e.state && e.state.view) || { name: 'home' };
+  if (view.name === 'play' && to.name !== 'play') leavePlay();
+  if (view.name === 'review') stopAutoplay();
+  if (to.name === 'play' && store.get(path(to.id))) openPlay(to.id, true);
+  else { view = to.name === 'play' || to.name === 'gate' ? { name: 'home' } : Object.assign({}, to); show(); }
+});
+addEventListener('hashchange', () => {
+  const code = linkCode();
+  if (code && code !== familyCode) location.reload();
+});
+
+/* Redraw whatever is on screen. */
+function refresh() {
+  try {
+    syncNames();
+    if (view.name === 'home') renderHome();
+    else if (view.name === 'play') renderPlay();
+    else if (view.name !== 'gate') renderPage();
+  } catch (e) { console.error(e); }
+  try { renderBanner(); } catch (e) { console.error(e); }
+  try { paceServer(); } catch (e) { console.error(e); }
+}
+/* Look for the other device every few seconds only while a game apart is on screen. */
+function paceServer() {
+  if (!db) return;
+  const g = playGame();
+  db.setFast(!!g && g.mode === 'apart' && !g.result);
+}
+
+/* ---------- home ---------- */
+function tally(list) {
+  const t = { blue: 0, coral: 0, draw: 0 };
+  for (const g of list) if (g.result) t[g.result]++;
+  return t;
+}
+function facts() {
+  const done = finished(), out = [];
+  if (done.length) {
+    const winner = done[0].result;
+    if (winner !== 'draw') {
+      let n = 0;
+      while (n < done.length && done[n].result === winner) n++;
+      if (n >= 2) out.push(`${NAMES[winner]} has won the last ${n}`);
+    }
+  }
+  if (done.length >= 2) {
+    out.push(`Longest game so far: ${plural(Math.max(...done.map(moveCount)), 'move')}`);
+    const mates = done.filter(g => g.how === 'checkmate').sort((a, b) => a.moves.length - b.moves.length);
+    if (mates.length) out.push(`Fastest checkmate: ${NAMES[mates[0].result]} in ${plural(moveCount(mates[0]), 'move')}`);
+  }
+  const solved = practice().filter(p => p.solvedAt && Date.now() - p.solvedAt < WEEK).length;
+  if (solved) out.push(`${plural(solved, 'lesson puzzle')} solved this week`);
+  return out;
+}
+let factIndex = 0;
+function underWay() {
+  const cur = store.local('current');
+  const draft = store.local('draft');
+  const g = cur && (store.get(path(cur)) || (draft && draft.id === cur ? draft : null));
+  if (g && validGame(g) && !g.result) return Object.assign({ id: cur }, g);
+  return allGames().filter(x => !x.result && x.mode === 'apart').sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+}
+function renderHome() {
+  const t = tally(allGames());
+  $('scoreCoral').textContent = t.coral;
+  $('scoreBlue').textContent = t.blue;
+  $('draws').textContent = t.draw ? plural(t.draw, 'draw') : '';
+  const list = facts();
+  $('fact').textContent = list.length ? list[factIndex % list.length] : finished().length ? '' : 'Your first finished game goes on the board';
+  const g = underWay();
+  let label = 'Play';
+  if (g) label = g.mode === 'apart' && me() ? (turnPlayer(g) === me() ? 'Your move' : `Waiting for ${NAMES[turnPlayer(g)]}`) : 'Continue game';
+  $('bPlay').textContent = label;
+  $('bNew').hidden = !g;
+  $('hint').hidden = !(ios && !standalone && !store.local('hintSeen'));
+  renderSave();
+}
+function serverTrouble() {
+  const e = store.state.error;
+  if (e === 'bad_code') return 'That family code no longer works';
+  if (e === 'full') return 'The game server is full, so this is saved on this device only';
+  if (e === 'invalid_argument') return 'The game server refused a change, so it is saved on this device only';
+  return '';
+}
+function renderSave() {
+  const el = $('save');
+  let text = '';
+  if (dbState === 'off') text = 'Saved on this device only';
+  else if (dbState === 'on') {
+    if (serverTrouble()) text = serverTrouble();
+    else if (store.pending() && (store.state.failed || !store.state.ready)) text = 'Saved on this device only, will sync when connected';
+    else if (store.state.timedOut) text = "Can't reach the game server. Check the internet.";
+    else if (allGames().length) text = store.pending() ? 'Saving' : 'Saved';
+  }
+  el.textContent = text;
+  el.hidden = !text;
+}
+setInterval(() => { factIndex++; if (view.name === 'home') renderHome(); }, matchMedia('(prefers-reduced-motion:reduce)').matches ? 3600000 : 6000);
+
+/* ---------- banner: the other device started a game ---------- */
+function invite() {
+  const side = me();
+  return allGames().find(g => g.mode === 'apart' && !g.result && g.startedBy !== side &&
+    !(side && g.seen && g.seen[side]) && !(view.name === 'play' && view.id === g.id));
+}
+function renderBanner() {
+  const el = $('banner'), g = invite();
+  el.hidden = !g || view.name === 'gate' || !$('sheet').hidden || !$('result').hidden;
+  if (!el.hidden) el.innerHTML = `<span>${esc(NAMES[g.startedBy] || 'Someone')} started a game with you</span><button class="ink" data-act="join" data-id="${esc(g.id)}">Join</button>`;
+}
+function join(id) {
+  const g = store.get(path(id));
+  if (!g) return;
+  if (!me()) { askDevice(() => join(id)); return; }
+  store.update(path(id), { seen: Object.assign({}, g.seen, { [me()]: Date.now() }) });
+  openPlay(id);
+}
+function askDevice(then) {
+  openSheet('device', `<h2>Who is on this device?</h2><div class="seg">${PLAYERS.map(p => `<button class="${p}" data-act="iam" data-p="${p}">${NAMES[p]}</button>`).join('')}</div>
+    <p class="small">This is remembered on this device only.</p><button data-act="close">Cancel</button>`);
+  afterDevice = then;
+}
+let afterDevice = null;
+
+/* ---------- sheets ---------- */
+let sheetName = null;
+function openSheet(name, html, rotated) {
+  sheetName = name;
+  const s = $('sheet');
+  s.className = rotated ? 'rot' : '';
+  s.innerHTML = `<div class="box" role="dialog" aria-modal="true">${html}</div>`;
+  s.hidden = false;
+  $('banner').hidden = true;
+}
+function closeSheet() {
+  sheetName = null;
+  pendingPromotion = null;
+  $('sheet').hidden = true;
+}
+
+/* ---------- new game ---------- */
+let form = null;
+function openNewSheet() {
+  const s = settings();
+  const last = allGames()[0];
+  form = {
+    where: device === 'both' ? 'table' : isPlayer(device) && dbState === 'on' ? 'apart' : s.mode, white: last ? rival(last.white) : 'blue', who: me(),
+    tc: Object.assign({}, s.tc), apartTc: Object.assign({}, s.apartTc), flip: s.flip, sound: s.sound
+  };
+  drawNewSheet();
+}
+function drawNewSheet() {
+  if (!form) return;
+  if (dbState !== 'on' && form.where === 'apart') form.where = 'table';
+  const apart = form.where === 'apart', tc = apart ? form.apartTc : form.tc;
+  const seg = (key, options, current, cls) => `<div class="seg${key === 'min' ? ' three' : ''}">${options.map(([value, label, extra]) =>
+    `<button class="${cls ? value : ''}" data-act="pick" data-key="${key}" data-value="${value}" aria-pressed="${value === current}" ${extra || ''}>${label}</button>`).join('')}</div>`;
+  const why = dbState === 'on' ? '' : NO_APART;
+  const scroll = $('sheet').firstChild ? $('sheet').firstChild.scrollTop : 0;
+  openSheet('new', `<h2>New game</h2>
+    <div class="label">Where are you?</div>
+    ${seg('where', [['table', 'Same table'], ['apart', 'Apart, two devices', dbState === 'on' ? '' : 'disabled']], form.where)}
+    ${why ? `<p class="small">${why}</p>` : ''}
+    ${apart ? `<div class="label">Who is on this device?</div>${seg('who', PLAYERS.map(p => [p, NAMES[p]]), form.who, true)}` : ''}
+    <div class="label">Who plays White?</div>${seg('white', PLAYERS.map(p => [p, NAMES[p]]), form.white, true)}
+    <div class="label">Clock, in minutes</div>${seg('min', [[0, 'No clock'], [5, '5'], [10, '10'], [15, '15'], [30, '30']], tc.min)}
+    ${tc.min ? `<div class="label">Seconds added after each move</div>${seg('inc', [[0, '0'], [5, '5'], [10, '10']], tc.inc)}
+    <div class="label">Give ${NAMES[helped()]} more time</div>${seg('extra', [[0, 'Same'], [2, '+2 min'], [5, '+5 min'], [10, '+10 min']], tc.extra)}` : ''}
+    ${apart ? '' : `<div class="label">Turn pieces to face each player</div>${seg('flip', [[true, 'On'], [false, 'Off']], form.flip)}`}
+    <div class="label">Sound</div>${seg('sound', [[true, 'On'], [false, 'Off']], form.sound)}
+    <button class="yellow" data-act="start" ${apart && !form.who ? 'disabled' : ''}>Start</button>
+    <button data-act="close">Cancel</button>`);
+  $('sheet').firstChild.scrollTop = scroll;
+}
+function pick(key, value) {
+  const apart = form.where === 'apart';
+  if (key === 'min' || key === 'inc' || key === 'extra') (apart ? form.apartTc : form.tc)[key] = Number(value);
+  else if (key === 'flip' || key === 'sound') form[key] = value === 'true';
+  else form[key] = value;
+  drawNewSheet();
+}
+const newId = () => 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+/* Keep an unfinished game with some moves in it, drop one that barely started. */
+function setAside() {
+  const id = store.local('current');
+  const g = id && store.get(path(id));
+  if (g && !g.result && g.moves.length < 4) store.remove(path(id));
+  if (store.local('draft')) store.setLocal('draft', null);
+}
+function startGame(o) {
+  if (job && job.quiet) job.cancel = true;
+  setAside();
+  const tc = o.tc, now = Date.now(), base = tc.min * 60000;
+  const g = {
+    v: 1, mode: o.mode, startedAt: now, endedAt: null, updatedAt: now, white: o.white, moves: [], result: null, how: null,
+    tc: copy(tc), clock: { blue: base, coral: base }, plies: 0, note: '', review: null, lesson: null
+  };
+  if (tc.min) g.clock[helped()] += tc.extra * 60000;
+  const id = newId();
+  if (o.mode === 'apart') {
+    Object.assign(g, { startedBy: me(), undoAsk: null, drawAsk: null, say: null, seen: { [me()]: now } });
+    store.set(path(id), g);
+  } else store.setLocal('draft', Object.assign({ id }, g));
+  store.setLocal('current', id);
+  rt = null;
+  openPlay(id);
+}
+function startFromForm() {
+  const apart = form.where === 'apart';
+  if (apart) setSide(form.who);
+  saveSettings({ mode: form.where, tc: form.tc, apartTc: form.apartTc, flip: form.flip, sound: form.sound });
+  const o = { mode: form.where, white: form.white, tc: apart ? form.apartTc : form.tc };
+  closeSheet();
+  startGame(o);
+}
+
+/* ---------- play: state ---------- */
+let rt = null;          /* clock runtime for the game on screen */
+let selected = -1, playBoard = null, pendingPromotion = null, seenState = null, bubble = null, justSent = false;
+
+function playGame() {
+  if (view.name !== 'play') return null;
+  const saved = store.get(path(view.id));
+  const draft = store.local('draft');
+  const g = saved || (draft && draft.id === view.id ? draft : null);
+  return g && validGame(g) ? Object.assign({}, g, { id: view.id }) : null;
+}
+function openPlay(id, fromHistory) {
+  const target = id || (underWay() || {}).id;
+  if (!target) { go('home'); return; }
+  let g = store.get(path(target)) || store.local('draft');
+  if (!g) { go('home'); return; }
+  if (g.mode === 'apart' && !me()) { askDevice(() => openPlay(target)); return; }
+  store.setLocal('current', target);
+  selected = -1;
+  rt = null;
+  bubble = null;
+  justSent = false;
+  seenState = null;
+  $('result').hidden = true;
+  if (fromHistory) { view = { name: 'play', id: target }; show(); }
+  else go('play', { id: target });
+  keepAwake();
+  if (g.mode === 'apart' && !g.result && !(g.seen && g.seen[me()])) store.update(path(target), { seen: Object.assign({}, g.seen, { [me()]: Date.now() }) });
+}
+function syncClock(g) {
+  const key = g.id + ':' + g.moves.length;
+  if (rt && rt.key === key) return;
+  const saved = store.local('turn');
+  const reloaded = !rt && g.mode === 'table' && g.moves.length > 0 && g.tc.min > 0 && !g.result;
+  rt = { key, id: g.id, since: g.mode === 'apart' && saved && saved.key === key ? saved.at : Date.now(), paused: reloaded };
+  if (g.mode === 'apart') store.setLocal('turn', { key, at: rt.since });
+}
+const running = g => g.tc.min > 0 && !g.result && g.moves.length > 0 && rt && rt.id === g.id && !rt.paused;
+function remaining(g, p) {
+  const spent = running(g) && turnPlayer(g) === p ? Date.now() - rt.since : 0;
+  return Math.max(0, g.clock[p] - spent);
+}
+const fmt = ms => {
+  if (ms < 10000) return (ms / 1000).toFixed(1);
+  const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600);
+  return (h ? h + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') : Math.floor(s / 60)) + ':' + String(s % 60).padStart(2, '0');
+};
+
+/* Save changes to a game. Apart games send only the changed fields. */
+function saveGame(g, fields, base, delay) {
+  const id = g.id, doc = copy(g);
+  delete doc.id;
+  doc.updatedAt = Date.now();
+  doc.plies = doc.moves.length;
+  if (doc.mode === 'apart' && store.get(path(id))) {
+    const patch = { updatedAt: doc.updatedAt };
+    fields.forEach(k => { patch[k] = doc[k]; });
+    if (fields.includes('moves')) patch.plies = doc.plies;
+    store.update(path(id), patch, { base });
+  } else store.set(path(id), doc, { delay });
+  const draft = store.local('draft');
+  if (draft && draft.id === id) store.setLocal('draft', null);
+}
+
+function play(uci) {
+  const g = playGame();
+  if (!g || g.result) return;
+  const before = replayOf(g.moves);
+  if (!C.uciToMove(before.state, uci)) return;
+  const mover = turnPlayer(g), base = g.moves.slice(), next = copy(g);
+  if (g.tc.min) next.clock[mover] = remaining(g, mover) + (g.moves.length ? g.tc.inc * 1000 : 0);
+  next.moves.push(uci);
+  next.review = next.lesson = null;
+  const end = replayOf(next.moves).result;
+  if (end) Object.assign(next, { result: end.winner ? playerOf(g, end.winner) : 'draw', how: end.how, endedAt: Date.now() });
+  const fields = ['moves', 'clock', 'result', 'how', 'endedAt', 'review', 'lesson'];
+  if (g.mode === 'apart') {
+    next.undoAsk = next.drawAsk = null;
+    next.seen = Object.assign({}, g.seen, { [me()]: Date.now() });
+    fields.push('undoAsk', 'drawAsk', 'seen');
+    justSent = true;
+  }
+  if (rt) rt.paused = false;
+  selected = -1;
+  saveGame(next, fields, base, g.mode === 'table' && !end ? 1500 : 0);
+  const h = replayOf(next.moves).hist[next.moves.length - 1];
+  sound(h.check ? 'check' : h.cap ? 'capture' : 'move');
+  renderPlay(lastAnimation(replayOf(next.moves)));
+  if (end) gameEnded(Object.assign({}, next, { id: g.id }));
+}
+function endGame(winner, how) {
+  const g = playGame();
+  if (!g || g.result) return;
+  const next = copy(g);
+  if (g.tc.min && g.moves.length) next.clock[turnPlayer(g)] = remaining(g, turnPlayer(g));
+  Object.assign(next, { result: winner, how, endedAt: Date.now() });
+  const fields = ['result', 'how', 'endedAt', 'clock'];
+  if (g.mode === 'apart') { next.undoAsk = next.drawAsk = null; fields.push('undoAsk', 'drawAsk'); }
+  if (how === 'resign' && g.mode === 'apart') fields.splice(fields.indexOf('clock'), 1);
+  closeSheet();
+  saveGame(next, fields, g.moves.slice(), 0);
+  renderPlay();
+  gameEnded(next);
+}
+function gameEnded(g) {
+  if (store.local('current') === g.id) store.setLocal('current', null);
+  seenState = snapshotOf(g);
+  sound('win');
+  showResult(g);
+  setTimeout(() => startAnalysis(g.id, true), 3000);
+}
+function undo() {
+  const g = playGame();
+  if (!g || g.result || !g.moves.length) return;
+  const next = copy(g);
+  if (g.tc.min) next.clock[turnPlayer(g)] = remaining(g, turnPlayer(g));
+  next.moves.pop();
+  next.review = next.lesson = null;
+  selected = -1;
+  rt = null;
+  if (next.moves.length) saveGame(next, [], g.moves, 1500);
+  else {
+    const draft = Object.assign({}, next, { plies: 0 });
+    if (store.get(path(g.id))) store.remove(path(g.id));
+    store.setLocal('draft', draft);
+  }
+  syncClock(next);
+  rt.paused = false;
+  renderPlay();
+}
+function togglePause() {
+  const g = playGame();
+  if (!g || !g.tc.min || g.mode === 'apart') return;
+  syncClock(g);
+  if (rt.paused) { rt.paused = false; rt.since = Date.now(); }
+  else commitPause();
+  renderPlay();
+}
+function commitPause() {
+  const g = playGame();
+  if (!g || g.mode !== 'table' || !running(g)) return;
+  const next = copy(g);
+  next.clock[turnPlayer(g)] = remaining(g, turnPlayer(g));
+  rt.paused = true;
+  if (store.get(path(g.id))) saveGame(next, [], g.moves, 0);
+}
+function leavePlay() {
+  commitPause();
+  $('result').hidden = true;
+  stopConfetti();
+  rt = null;
+  document.title = 'Duel Chess';
+}
+addEventListener('pagehide', () => { commitPause(); store.flush(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { commitPause(); store.flush(); }
+  else { store.flush(); if (view.name === 'play') { keepAwake(); renderPlay(); } }
+});
+addEventListener('online', () => { store.flush(); refresh(); });
+addEventListener('offline', () => refresh());
+
+/* ---------- play: input ---------- */
+function blocked(g, sayWhy) {
+  if (g.result) return true;
+  if (g.mode === 'apart') {
+    if (turnPlayer(g) !== me()) { if (sayWhy) toast(`Waiting for ${NAMES[turnPlayer(g)]}`); return true; }
+  } else if (rt && rt.paused) {
+    if (sayWhy) toast('Paused. Tap Resume to keep playing.');
+    return true;
+  }
+  return false;
+}
+function tryMove(from, to) {
+  const g = playGame();
+  if (!g || blocked(g)) return false;
+  const moves = C.legalMoves(replayOf(g.moves).state).filter(m => m.from === from && m.to === to);
+  if (!moves.length) return false;
+  if (moves[0].promo) { askPromotion(g, moves); return true; }
+  play(C.moveToUci(moves[0]));
+  return true;
+}
+function pressSquare(sq) {
+  unlockAudio();
+  const g = playGame();
+  if (!g || blocked(g, true)) return false;
+  if (selected >= 0 && selected !== sq && tryMove(selected, sq)) return false;
+  const state = replayOf(g.moves).state;
+  const mine = state.b[sq] && C.colorOf(state.b[sq]) === state.t;
+  selected = mine && selected !== sq ? sq : mine ? sq : -1;
+  renderPlay();
+  return mine;
+}
+function askPromotion(g, moves) {
+  renderPlay();   /* puts a dragged pawn back while they choose */
+  const colour = turnColour(g), team = TEAM[turnPlayer(g)];
+  openSheet('promo', `<h2>Your pawn made it. Choose a piece</h2><div class="promo">${['Q', 'R', 'N', 'B'].map(p =>
+    `<button data-act="promote" data-uci="${C.moveToUci(moves.find(m => m.promo === p))}" aria-label="${C.NAME[p]}">${pieceSVG(p, colour, team)}</button>`).join('')}</div>
+    <button data-act="close">Cancel</button>`, g.mode === 'table' && turnPlayer(g) === 'coral');
+  pendingPromotion = true;
+}
+
+/* ---------- play: drawing ---------- */
+function fit() {
+  const root = $('s-play'), g = playGame();
+  if (!g || !playBoard) return;
+  const w = innerWidth, h = root.clientHeight, land = w > h, apart = g.mode === 'apart';
+  root.classList.toggle('land', land);
+  root.classList.toggle('apart', apart);
+  let size;
+  if (apart) size = land ? Math.min(h, w - 300) : Math.min(w, h - (h > 1000 ? 450 : 360));
+  else if (land) size = Math.min(h, w - 2 * Math.min(190, Math.max(170, w * .16)));
+  else size = Math.min(w, h - 2 * Math.min(215, Math.max(178, h * .18)));
+  size = Math.floor(Math.max(240, size) / 8) * 8;
+  root.style.setProperty('--board', size + 'px');
+}
+function capturedBy(replay, colour) {
+  const order = 'QRBNP';
+  return replay.hist.filter(h => h.color === colour && h.cap).map(h => h.cap).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+}
+function material(state, colour) {
+  return state.b.reduce((sum, p) => sum + (p && C.typeOf(p) !== 'K' ? (C.colorOf(p) === colour ? 1 : -1) * C.VALUE[C.typeOf(p)] : 0), 0);
+}
+function moveRows(g, replay, current, buttons) {
+  const tag = buttons ? 'button' : 'div';
+  return replay.hist.map((h, i) => `<${tag} class="mv${i === current ? ' cur' : ''}" ${buttons ? `data-act="ply" data-ply="${i + 1}"` : ''}>
+    <span>${i % 2 ? '' : Math.floor(i / 2) + 1 + '.'}</span><b>${esc(h.san)}</b><span>${esc(NAMES[playerOf(g, h.color)])}: ${esc(h.text.toLowerCase())}</span></${tag}>`).join('');
+}
+function panelHTML(g, p, replay, compact, rotated, wide) {
+  const colour = colourOf(g, p), turn = !g.result && turnPlayer(g) === p, apart = g.mode === 'apart';
+  const mine = !apart || p === me();
+  const taken = capturedBy(replay, colour), diff = material(replay.state, colour);
+  const last = replay.hist[replay.hist.length - 1];
+  const check = turn && C.inCheck(replay.state);
+  const badge = !turn ? '' : apart ? (mine ? 'Your move' : 'Thinking') : rt && rt.paused ? 'Paused' : 'Your move';
+  let html = `<div class="pcol"><div class="phead"><span class="pname">${NAMES[p]}</span>${badge ? `<span class="badge">${badge}</span>` : ''}
+    ${bubble && bubble.by === p ? `<span class="bubble">${esc(bubble.text)}</span>` : ''}
+    ${g.tc.min ? `<span class="clock" data-clock="${p}"></span>` : ''}</div>`;
+  html += `<div class="caps" aria-label="Captured pieces">${taken.map(t => `<i>${pieceSVG(t, C.other(colour), TEAM[rival(p)])}</i>`).join('')}${diff > 0 ? `<b>+${diff}</b>` : ''}${!taken.length && !g.moves.length ? `<span>${colour === 'w' ? 'You have White' : 'You have Black'}</span>` : !taken.length && !apart ? '<span>No captured pieces yet</span>' : ''}</div>`;
+  if (mine) {
+    if (last) html += `<div class="lastmove">${esc(last.color === colour ? 'You' : NAMES[rival(p)])}: ${esc(last.text)}</div>`;
+    else html += `<div class="lastmove">${turn ? 'Make the first move' : `${NAMES[rival(p)]} moves first`}</div>`;
+    if (check) html += '<div class="warn">Check! Your king is under attack.</div>';
+  }
+  if (apart && mine) {
+    const other = NAMES[rival(p)];
+    if (g.undoAsk && g.undoAsk.by !== p) html += `<div class="ask"><span>${other} wants to take back a move</span><button class="yellow" data-act="allow">Allow</button><button data-act="refuse">Not this time</button></div>`;
+    else if (g.drawAsk && g.drawAsk.by !== p) html += `<div class="ask"><span>${other} offers a draw</span><button class="yellow" data-act="acceptDraw">Accept</button><button data-act="declineDraw">Decline</button></div>`;
+    else if (g.undoAsk) html += `<div class="lastmove">Asked ${other} to take back a move</div>`;
+    else if (g.drawAsk) html += `<div class="lastmove">Draw offered to ${other}</div>`;
+  }
+  if (apart && !mine) return html + '</div>';
+  const movesList = !apart && !compact ? `<div class="moves">${moveRows(g, replay, replay.hist.length - 1) || '<div class="mv"><span></span><span></span><span>Moves show here</span></div>'}</div>` : '';
+  if (!wide) html += movesList;
+  if (apart) {
+    const asked = (g.undoAsk && g.undoAsk.by !== p) || (g.drawAsk && g.drawAsk.by !== p);
+    if (!asked) html += `<div class="phrases">${['Nice move', 'Oh no', 'Thinking', 'Good game'].map(t => `<button data-act="say" data-text="${t}">${t}</button>`).join('')}</div>
+      <div class="ctrls">${g.result ? '<button data-act="lesson" class="yellow">See our lesson</button>' : `<button data-act="askUndo" ${canAskUndo(g) ? '' : 'disabled'}>Ask to take back</button>`}<button data-act="menu">Menu</button></div>
+      <div id="net" role="status"></div>`;
+  } else {
+    const movesBtn = compact ? `<button data-act="moves" data-rot="${rotated}">Moves</button>` : '';
+    if (p === 'blue') {
+      html += `<div class="ctrls"><button data-act="undo" ${g.moves.length && !g.result ? '' : 'disabled'}>Undo</button>
+        ${g.tc.min ? `<button data-act="pause" ${g.moves.length && !g.result ? '' : 'disabled'}>${rt && rt.paused ? 'Resume' : 'Pause'}</button>` : ''}${movesBtn}<button data-act="menu">Menu</button></div>`;
+    } else if (movesBtn) html += `<div class="ctrls">${movesBtn}</div>`;
+  }
+  return html + '</div>' + (wide ? movesList : '');
+}
+function renderPlay(animate) {
+  const g = playGame();
+  if (!g) { if (view.name === 'play') go('home'); return; }
+  syncClock(g);
+  if (!playBoard) {
+    playBoard = new Board($('boardbox'), {
+      down: pressSquare,
+      drop: (from, to) => { selected = from; return tryMove(from, to); }
+    });
+  }
+  const replay = replayOf(g.moves), state = replay.state, apart = g.mode === 'apart';
+  const bottom = apart ? me() : 'blue', top = rival(bottom);
+  fit();
+  const root = $('s-play');
+  const last = replay.hist[replay.hist.length - 1];
+  const check = C.inCheck(state) ? C.kingSquare(state.b, state.t) : -1;
+  const flipBoard = colourOf(g, bottom) === 'b';
+  playBoard.draw(state, {
+    flip: flipBoard,
+    team: c => TEAM[playerOf(g, c)],
+    turned: c => !apart && settings().flip && playerOf(g, c) === 'coral',
+    last: last ? [last.from, last.to] : null,
+    sel: selected,
+    targets: selected >= 0 ? C.legalMoves(state).filter(m => m.from === selected).map(m => m.to) : null,
+    check, animate
+  });
+  root.querySelector('.under').hidden = !apart;
+  const panels = [[$('p-top'), top], [$('p-bot'), bottom]];
+  for (const [el, p] of panels) {
+    const rotated = !apart && p === 'coral';
+    const wide = !apart && !root.classList.contains('land') && el.clientWidth >= 560 && el.clientHeight >= 160;
+    const compact = !wide && el.clientHeight < 330;
+    el.className = `panel ${p}${!g.result && turnPlayer(g) === p ? ' turn' : ''}${rotated ? ' rot' : ''}${wide ? ' wide' : ''}`;
+    el.dataset.player = p;
+    el.innerHTML = panelHTML(g, p, replay, compact, rotated, wide);
+    const list = el.querySelector('.moves');
+    if (list) list.scrollTop = list.scrollHeight;
+  }
+  if (apart) {
+    const list = $('apartMoves');
+    list.innerHTML = moveRows(g, replay, replay.hist.length - 1) || '<div class="mv"><span></span><span></span><span>Moves show here</span></div>';
+    list.scrollTop = list.scrollHeight;
+    fit();
+  }
+  drawClocks();
+  drawNet();
+  seenState = snapshotOf(g);
+  setTitle(g);
+}
+function setTitle(g) {
+  document.title = g.mode === 'apart' && !g.result && turnPlayer(g) === me() && g.moves.length ? 'Your move' : 'Duel Chess';
+}
+function drawClocks() {
+  const g = playGame();
+  if (!g || !g.tc.min) return;
+  for (const el of document.querySelectorAll('[data-clock]')) {
+    const p = el.dataset.clock, ms = remaining(g, p);
+    el.textContent = fmt(ms);
+    el.classList.toggle('low', ms < 30000 && !g.result);
+  }
+}
+function drawNet() {
+  const el = $('net'), g = playGame();
+  if (!el || !g || g.mode !== 'apart') return;
+  let text = 'Connected';
+  const pending = store.pending(path(g.id));
+  if (dbState === 'off') text = NO_APART;
+  else if (serverTrouble()) text = serverTrouble();
+  else if (pending && (store.state.failed || navigator.onLine === false)) text = 'Not sent yet, trying again';
+  else if (store.state.timedOut || navigator.onLine === false) text = "Can't reach the game server. Check the internet.";
+  else if (pending) text = 'Sending';
+  else if (!store.state.ready) text = 'Connecting';
+  else if (justSent) text = 'Move sent';
+  el.textContent = text;
+}
+setInterval(() => {
+  const g = playGame();
+  if (!g || !g.tc.min || !running(g)) return;
+  drawClocks();
+  const p = turnPlayer(g);
+  if (remaining(g, p) <= 0 && (g.mode === 'table' || p === me())) endGame(rival(p), 'time');
+}, 200);
+addEventListener('resize', () => { if (view.name === 'play') renderPlay(); if (!$('result').hidden) $('result').classList.toggle('land', innerWidth > innerHeight && !$('result').classList.contains('one')); });
+
+/* ---------- apart: asks and words ---------- */
+function canAskUndo(g) {
+  return !g.undoAsk && g.moves.some((m, i) => playerOf(g, i % 2 ? 'b' : 'w') === me());
+}
+function patchGame(fields) {
+  const g = playGame();
+  if (!g) return;
+  store.update(path(g.id), Object.assign({ updatedAt: Date.now() }, fields));
+  renderPlay();
+}
+function answerUndo(allow) {
+  const g = playGame();
+  if (!g || !g.undoAsk) return;
+  if (!allow || g.undoAsk.plies !== g.moves.length) { patchGame({ undoAsk: null }); return; }
+  const by = g.undoAsk.by;
+  const next = copy(g);
+  const lastMover = playerOf(g, g.moves.length % 2 ? 'w' : 'b');
+  next.moves = g.moves.slice(0, lastMover === by ? -1 : -2);
+  next.undoAsk = next.drawAsk = null;
+  next.review = next.lesson = null;
+  selected = -1;
+  saveGame(next, ['moves', 'undoAsk', 'drawAsk', 'review', 'lesson'], g.moves.slice(), 0);
+  renderPlay();
+}
+let bubbleTimer;
+function showBubble(say) {
+  bubble = say;
+  clearTimeout(bubbleTimer);
+  bubbleTimer = setTimeout(() => { bubble = null; if (view.name === 'play') renderPlay(); }, 6000);
+}
+
+/* ---------- incoming changes ---------- */
+const snapshotOf = g => ({ id: g.id, moves: g.moves.join(' '), result: g.result, how: g.how, say: JSON.stringify(g.say || null), undoAsk: g.undoAsk ? g.undoAsk.by : null, drawAsk: g.drawAsk ? g.drawAsk.by : null });
+function incoming() {
+  const g = playGame();
+  if (!g || !seenState || seenState.id !== g.id) { if (view.name === 'play') renderPlay(); return; }
+  const old = seenState;
+  const moves = g.moves.join(' ');
+  let animate = null;
+  if (moves !== old.moves) {
+    selected = -1;
+    if (pendingPromotion) closeSheet();
+    const replay = replayOf(g.moves), h = replay.hist[replay.hist.length - 1];
+    if (h && moves.startsWith(old.moves) && g.moves.length === (old.moves ? old.moves.split(' ').length : 0) + 1) {
+      animate = lastAnimation(replay);
+      sound(h.check ? 'check' : h.cap ? 'capture' : 'move');
+      justSent = false;
+    }
+  }
+  if (g.say && JSON.stringify(g.say) !== old.say) showBubble(g.say);
+  if (g.mode === 'apart' && old.undoAsk === me() && !g.undoAsk && moves === old.moves) toast('Not this time');
+  if (g.mode === 'apart' && old.drawAsk === me() && !g.drawAsk && !g.result && moves === old.moves) toast('Draw declined');
+  /* also when the other device had finished the game differently while this one was offline */
+  const ended = g.result && (g.result !== old.result || g.how !== old.how);
+  renderPlay(animate);
+  if (ended) { closeSheet(); gameEnded(g); }
+  else if (old.result && !g.result) $('result').hidden = true;
+}
+store.on(e => {
+  if (e.type === 'change') {
+    syncNames();
+    if (view.name === 'play') { incoming(); renderBanner(); }
+    else {
+      refreshSoon();
+      const g = underWay();
+      if (g && g.mode === 'apart' && me()) setTitle(g);
+    }
+  } else if (e.type === 'status' || e.type === 'sent') {
+    if (view.name === 'play') drawNet();
+    else if (view.name === 'home') renderSave();
+  } else if (e.type === 'refused') toast(serverTrouble());
+  else if (e.type === 'conflict') toast('The game had moved on on the other device. This is the latest.');
+  else if (e.type === 'invalid') toast('A saved game had a move that is not allowed, so it was ignored.');
+});
+/* Redraw other screens without disturbing typing or a playing puzzle. */
+function refreshSoon() {
+  if (view.name === 'puzzle') return;
+  if (document.activeElement && document.activeElement.tagName === 'TEXTAREA') return;
+  refresh();
+}
+
+/* ---------- menu ---------- */
+function openMenu() {
+  const g = playGame();
+  if (!g) return;
+  const apart = g.mode === 'apart', over = !!g.result, s = settings();
+  const resign = p => `<button data-act="confirm" data-do="resign" data-p="${p}">${apart ? 'Resign' : 'Resign as ' + NAMES[p]}</button>`;
+  openSheet('menu', `<h2>Menu</h2>
+    ${over ? '' : (apart ? resign(me()) + `<button data-act="offerDraw" ${g.drawAsk ? 'disabled' : ''}>Offer a draw</button>` : resign('coral') + resign('blue') + '<button data-act="confirm" data-do="draw">Agree a draw</button>')}
+    ${apart ? '' : `<button data-act="flip">Turn pieces to face each player: ${s.flip ? 'on' : 'off'}</button>`}
+    <button data-act="sound">Sound: ${s.sound ? 'on' : 'off'}</button>
+    <button data-act="settings">Names, this device, family code</button>
+    ${over ? '' : apart ? '<button data-act="toTable">Continue here at one table</button>' : `<button data-act="toApart" ${dbState === 'on' ? '' : 'disabled'}>Continue apart</button>`}
+    <button data-act="new">New game</button>
+    <button data-act="home">Home</button>
+    <button class="yellow" data-act="close">Back to the game</button>`);
+}
+function convert(id, mode) {
+  const g = store.get(path(id)) || store.local('draft');
+  if (!g) return;
+  if (mode === 'apart') {
+    if (dbState !== 'on') { toast(NO_APART); return; }
+    if (!me()) { askDevice(() => convert(id, mode)); return; }
+  }
+  const fields = mode === 'apart'
+    ? { mode, startedBy: me(), undoAsk: null, drawAsk: null, say: null, seen: { [me()]: Date.now() }, updatedAt: Date.now() }
+    : { mode, undoAsk: null, drawAsk: null, updatedAt: Date.now() };
+  if (store.get(path(id))) store.update(path(id), fields);
+  else {
+    const doc = Object.assign({}, g, fields);
+    delete doc.id;
+    store.set(path(id), doc);
+    store.setLocal('draft', null);
+  }
+  closeSheet();
+  openPlay(id);
+}
+
+/* ---------- names, this device, family code ---------- */
+const NO_APART = 'Playing apart needs the family code on this device. Add it from the menu.';
+const seats = () => [...PLAYERS.map(p => [p, NAMES[p]]), ['both', 'Both, we share it']];
+function openSettings() {
+  const inGame = view.name === 'play';
+  openSheet('settings', `<h2>Menu</h2>
+    <button data-act="names">Names</button>
+    <button data-act="whoPlays">This device: ${isPlayer(device) ? NAMES[device] : device === 'both' ? 'shared' : 'not chosen'}. Change</button>
+    ${familyCode ? '<button data-act="copyLink">Show and copy the family link</button>' : '<button data-act="addCode">Add a family code</button>'}
+    ${inGame ? '' : `<button data-act="soundSettings">Sound: ${settings().sound ? 'on' : 'off'}</button>`}
+    <p class="small">Licences: the move checker is <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish.js</a> (<a href="./licenses/stockfish-GPLv3.txt" target="_blank" rel="noopener">GPL v3</a>). Fonts are under the <a href="./licenses/fonts-OFL.txt" target="_blank" rel="noopener">SIL Open Font Licence</a>.</p>
+    <button class="yellow" data-act="close">${inGame ? 'Back to the game' : 'Done'}</button>`);
+}
+function openNames() {
+  const f = family();
+  const seg = (key, options, current) => `<div class="seg">${options.map(([v, label]) =>
+    `<button data-act="choose" data-key="${key}" data-value="${v}" aria-pressed="${v === current}">${label}</button>`).join('')}</div>`;
+  const row = p => `<label class="label" for="name-${p}">${p === 'blue' ? 'Blue' : 'Coral'} side</label>
+    <input class="field-in" id="name-${p}" maxlength="14" value="${f.names[p]}" autocomplete="off">
+    ${seg('level-' + p, [['simple', 'Simple lessons'], ['full', 'Fuller lessons']], f.level[p])}`;
+  openSheet('names', `<h2>Names</h2>${row('coral')}${row('blue')}
+    <div class="label">Who usually wins? The other side can get extra time.</div>
+    ${seg('usual', [['coral', f.names.coral], ['blue', f.names.blue], ['', 'Neither']], f.usualWinner || '')}
+    <button class="yellow" data-act="saveNames">Save</button><button data-act="close">Cancel</button>`);
+}
+function choose(button) {
+  for (const b of button.parentNode.children) b.setAttribute('aria-pressed', b === button);
+}
+function saveNames() {
+  const chosen = key => { const b = document.querySelector(`#sheet [data-key="${key}"][aria-pressed="true"]`); return b ? b.dataset.value : ''; };
+  store.set('settings/family', {
+    names: { blue: cleanName($('name-blue').value, 'Blue'), coral: cleanName($('name-coral').value, 'Coral') },
+    level: { blue: chosen('level-blue'), coral: chosen('level-coral') },
+    usualWinner: chosen('usual') || null, updatedAt: Date.now()
+  });
+  closeSheet();
+  refresh();
+}
+function copyLink() {
+  openSheet('link', `<h2>Family link</h2><p>Open this on the other device. Anyone with it can see and play your games, so keep it in the family.</p>
+    <input class="field-in" id="link" readonly value="${esc(familyLink())}" aria-label="Family link">
+    <button class="yellow" data-act="copyNow">Copy the link</button><button data-act="close">Done</button>`);
+}
+async function copyNow() {
+  try { await navigator.clipboard.writeText(familyLink()); toast('Link copied'); }
+  catch (e) { $('link').select(); toast('Could not copy. Press and hold the link to copy it.'); }
+}
+
+/* ---------- first run ---------- */
+let gate = { step: 'code', error: '', value: '', busy: false };
+const linkCode = () => (location.hash.startsWith('#f=') ? Cloud.normalise(location.hash) : null);
+function showGate(state) {
+  gate = Object.assign({ step: 'code', error: '', value: '', busy: false }, state);
+  view = { name: 'gate' };
+  show();
+  renderGate();
+}
+function renderGate() {
+  const top = `<div class="gtop"><div class="art"><div>${pieceSVG('N', 'w', TEAM.coral)}</div><div>${pieceSVG('N', 'b', TEAM.blue)}</div></div><h1>Duel Chess</h1></div>`;
+  const body = gate.step === 'who'
+    ? `<h2>Who plays on this device?</h2>${seats().map(([p, label]) => `<button class="${p === 'both' ? 'yellow' : p}" data-act="seat" data-p="${p}">${label}</button>`).join('')}
+       <p>You can change this later in the menu.</p>`
+    : `<h2><label for="code">Enter your family code</label></h2>
+       <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" value="${esc(gate.value)}">
+       ${gate.error ? `<p class="err" role="alert">${esc(gate.error)}</p>` : ''}
+       <button class="yellow" data-act="submitCode" ${gate.busy ? 'disabled' : ''}>${gate.busy ? 'Checking your code' : 'Connect'}</button>
+       <button data-act="local">${familyCode ? 'Cancel' : 'Play without a code'}</button>`;
+  $('s-gate').innerHTML = top + `<div class="gbody">${body}</div>`;
+}
+const BAD_CODE = "That code didn't match. Check it and try again.";
+const NO_SERVER = "Can't reach the game server. Check the internet.";
+/* Try a code against the server, and only keep it if the server knows it. */
+async function tryCode(value) {
+  const code = Cloud.normalise(value);
+  if (!code) return { error: BAD_CODE };
+  const cloud = Cloud.create(code);
+  try { await cloud.pull(); }
+  catch (e) { cloud.close(); return { error: e.code === 'bad_code' ? BAD_CODE : NO_SERVER }; }
+  return { code, cloud };
+}
+function connected(found) {
+  connect(found.code, found.cloud);
+  if (!device) showGate({ step: 'who' });
+  else enterHome();
+}
+async function submitCode(value) {
+  if (gate.busy) return;
+  gate = { step: 'code', error: '', value, busy: true };
+  renderGate();
+  const found = await tryCode(value);
+  if (found.error) { gate = { step: 'code', error: found.error, value, busy: false }; renderGate(); return; }
+  connected(found);
+}
+function enterHome() {
+  view = { name: 'home' };
+  history.replaceState({ view: { name: 'home' } }, '', location.href);
+  show();
+}
+
+async function start() {
+  const stored = Cloud.normalise(readKey(CODE_KEY)), link = linkCode();
+  history.replaceState({ view: { name: 'home' } }, '', location.href);
+  if (stored && (!link || link === stored)) {
+    connect(stored);                      /* never wait: the game works offline */
+    if (!device) showGate({ step: 'who' }); else enterHome();
+  } else if (link) {
+    showGate({ value: link, busy: true });
+    const found = await tryCode(link);
+    if (!found.error) connected(found);
+    else if (stored) { connect(stored); enterHome(); toast(found.error); }
+    else { gate = { step: 'code', error: found.error, value: link, busy: false }; renderGate(); }
+  } else if (store.local('localOnly')) {
+    playLocally();
+    enterHome();
+  } else showGate();
+}
+
+/* ---------- result ---------- */
+const HOW = { checkmate: 'by checkmate', time: 'on time', resign: 'by resignation', stalemate: 'by stalemate', repetition: 'by repeating the position', fifty: 'by the 50-move rule', material: 'with too few pieces to win', agreed: 'by agreement' };
+function resultWords(g) {
+  if (!g.result) return 'Not finished';
+  if (g.result === 'draw') return `Draw ${HOW[g.how] || ''}`.trim();
+  return `${NAMES[g.result]} won ${HOW[g.how] || ''}`.trim();
+}
+function kindLine(g) {
+  const others = finished().filter(x => x.id !== g.id);
+  if (others.length >= 2 && others.every(x => x.moves.length < g.moves.length)) return `${plural(moveCount(g), 'move')}. Your longest fight yet.`;
+  return "Good game. Let's see what this one teaches you.";
+}
+function showResult(g) {
+  const apart = g.mode === 'apart', el = $('result');
+  const half = (p, rotated) => {
+    const headline = g.result === 'draw' ? `It's a draw ${HOW[g.how] || ''}`
+      : `${NAMES[g.result]} wins ${HOW[g.how] || ''}!`;
+    const line = g.result === p ? `${plural(moveCount(g), 'move')}. Well played.` : kindLine(g);
+    return `<div class="rhalf ${g.result === 'draw' ? '' : g.result}${rotated ? ' rot' : ''}" data-for="${p}"><h2>${esc(headline)}</h2><p>${esc(line)}</p>
+      <div class="actions"><button class="yellow" data-act="lesson" data-id="${esc(g.id)}" ${g.result === 'draw' ? 'style="background:var(--ink);color:#fff"' : ''}>See our lesson</button>
+      <button data-act="rematch" data-id="${esc(g.id)}">Rematch, swap colours</button><button data-act="home">Home</button></div></div>`;
+  };
+  const king = p => `<div data-king="${p}">${pieceSVG('K', colourOf(g, p), TEAM[p])}</div>`;
+  const kings = g.result === 'draw' ? `<div class="kings two">${king('coral')}${king('blue')}</div>` : `<div class="kings">${king(g.result)}</div>`;
+  el.innerHTML = apart ? kings + half(me() || 'blue', false) : half('coral', true) + kings + half('blue', false);
+  el.className = `${g.result === 'draw' ? '' : g.result}${apart ? ' one' : innerWidth > innerHeight ? ' land' : ''}`;
+  el.hidden = false;
+  confetti();
+}
+let confettiFrame = 0;
+function stopConfetti() { cancelAnimationFrame(confettiFrame); $('confetti').hidden = true; }
+function confetti() {
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  const c = $('confetti'), x = c.getContext('2d');
+  if (!x) return;
+  c.width = innerWidth; c.height = innerHeight; c.hidden = false;
+  const colours = ['#ffd23a', '#fff4e3', '#7fb7d9', '#1c1b2e'];
+  const bits = Array.from({ length: 90 }, (_, i) => ({ x: Math.random() * c.width, y: Math.random() * c.height, vx: Math.random() * 2 - 1, vy: 1 + Math.random() * 2.5, a: Math.random() * 6, col: colours[i % 4], up: i % 2 }));
+  const start = performance.now();
+  cancelAnimationFrame(confettiFrame);
+  const frame = now => {
+    if (now - start > 2500 || $('result').hidden) { c.hidden = true; return; }
+    x.clearRect(0, 0, c.width, c.height);
+    for (const b of bits) {
+      b.x += b.vx; b.y += b.up ? -b.vy : b.vy; b.a += .1;
+      x.save(); x.translate(b.x, b.y); x.rotate(b.a); x.fillStyle = b.col; x.fillRect(-5, -3, 10, 6); x.restore();
+    }
+    confettiFrame = requestAnimationFrame(frame);
+  };
+  confettiFrame = requestAnimationFrame(frame);
+}
+
+/* ---------- analysis ---------- */
+let engine = null, job = null;
+const holder = store.local('holder') || 'd' + Math.random().toString(36).slice(2, 10);
+store.setLocal('holder', holder);
+/* The stored review, only if it fits this game and has the shape we expect. */
+function reviewOf(g) {
+  const r = g && g.review;
+  const num = x => typeof x === 'number';
+  if (!r || r.plies !== g.moves.length || !Array.isArray(r.evals) || r.evals.length !== r.plies + 1 || !r.evals.every(num)) return null;
+  if (!r.summary || !['w', 'b'].every(c => r.summary[c] && num(r.summary[c].strong) && num(r.summary[c].total) && r.summary[c].good)) return null;
+  const fine = m => m && num(m.ply) && num(m.loss) && (m.side === 'w' || m.side === 'b') && Coach.THEMES[m.theme] &&
+    typeof m.fen === 'string' && m.played && m.best && Array.isArray(m.good);
+  return Array.isArray(r.moments) && r.moments.every(fine) ? r : null;
+}
+const canAnalyse = g => !!g && (g.result ? g.moves.length > 0 : g.moves.length >= 8);
+const getEngine = () => engine || (engine = new Coach.Engine('./stockfish.js'));
+
+async function lockGame(id) {
+  if (!db) return true;
+  try {
+    const got = await Promise.race([
+      db.doc('locks/' + id).acquire({ holder, ttlMs: 60000 }),
+      new Promise(resolve => setTimeout(() => resolve({ acquired: true }), 4000))
+    ]);
+    return got.acquired;
+  } catch (e) { return true; }
+}
+async function startAnalysis(id, quiet) {
+  const g = store.get(path(id));
+  if (!g || !validGame(g) || !canAnalyse(g) || reviewOf(g)) return;
+  if (job && job.id === id && job.plies === g.moves.length && (job.running || (quiet && job.error))) return;
+  if (job) job.cancel = true;
+  const mine = job = { id, plies: g.moves.length, running: true, quiet: !!quiet, i: 0, total: g.moves.length + 1, cancel: false, error: false, elsewhere: false };
+  const update = () => { if (job === mine && view.name === 'lesson' && view.id === id) renderPage(); };
+  if (!(await lockGame(id))) {
+    mine.running = false;
+    mine.elsewhere = true;
+    update();
+    return;
+  }
+  let renewed = Date.now();
+  try {
+    const analysis = await getEngine().analyseGame(g.moves.slice(), {
+      cancelled: () => mine.cancel,
+      onProgress: (i, total) => {
+        mine.i = i; mine.total = total;
+        if (Date.now() - renewed > 20000) { renewed = Date.now(); lockGame(id); }
+        const el = $('progress');
+        if (el && view.id === id) el.textContent = `Checking move ${Math.max(1, i - 1)} of ${total - 1}`;
+      }
+    });
+    mine.running = false;
+    const now = store.get(path(id));
+    if (analysis && now && now.moves.join(' ') === g.moves.join(' ')) {
+      store.update(path(id), { review: analysis });
+      if (view.id === id && view.name === 'lesson') renderPage();
+      else if (view.id === id && view.name === 'review') renderPage();
+      else if (view.name === 'lessons') renderPage();
+    }
+  } catch (e) {
+    console.warn('analysis failed', e.message);
+    mine.running = false;
+    mine.error = true;
+    update();
+  }
+}
+
+/* In how many earlier checked games each theme came up, per side. */
+function earlierThemes(game) {
+  const out = { blue: {}, coral: {} };
+  for (const g of allGames()) {
+    if (g.id === game.id || g.startedAt >= game.startedAt) continue;
+    const review = reviewOf(g);
+    if (!review) continue;
+    for (const player of PLAYERS) {
+      const themes = new Set(review.moments.filter(m => playerOf(g, m.side) === player).map(m => m.theme));
+      for (const t of themes) out[player][t] = (out[player][t] || 0) + 1;
+    }
+  }
+  return out;
+}
+const playersOf = g => ({ w: g.white, b: rival(g.white) });
+/* The lesson for a game: worked out here, unless someone has written notes into the game itself. */
+function lessonNotes(g, review) {
+  const notes = Coach.standardNotes(review, playersOf(g), NAMES, {
+    level: family().level, earlier: earlierThemes(Object.assign({ id: view.id }, g)),
+    winner: isPlayer(g.result) ? g.result : null, how: g.how
+  });
+  const own = g.lesson && (g.lesson.plies === undefined || g.lesson.plies === g.moves.length) && g.lesson.notes;
+  if (!own) return notes;
+  const text = (x, standard) => (typeof x === 'string' && x.trim() ? x.trim() : standard);
+  notes.headline = text(own.headline, notes.headline);
+  for (const p of PLAYERS) {
+    const written = own[p] || {};
+    if (written.work) notes[p].about = '';
+    for (const k of ['well', 'work', 'habit']) notes[p][k] = text(written[k], notes[p][k]);
+  }
+  for (const k of ['question', 'answer']) notes.talk[k] = text(own.talk && own.talk[k], notes.talk[k]);
+  return notes;
+}
+
+/* ---------- pages ---------- */
+const header = (title, back) => `<div class="top"><button data-act="${back || 'home'}">Back</button><h1>${title}</h1></div>`;
+function renderPage() {
+  const root = $('s-page'), scroll = root.scrollTop;
+  if (view.name === 'games') renderGames(root);
+  else if (view.name === 'review') renderReview(root);
+  else if (view.name === 'lessons') renderLessons(root);
+  else if (view.name === 'lesson') renderLesson(root);
+  else if (view.name === 'puzzle') renderPuzzle(root);
+  root.scrollTop = scroll;
+}
+const dateWords = t => new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const timeWords = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+function duration(g) {
+  const min = Math.max(1, Math.round(((g.endedAt || g.updatedAt) - g.startedAt) / 60000));
+  if (min < 60) return `${min} min`;
+  if (min < 1440) return `${Math.floor(min / 60)} h ${min % 60} min`;
+  return plural(Math.round(min / 1440), 'day');
+}
+const whoColour = g => `${NAMES[g.white]} White, ${NAMES[rival(g.white)]} Black`;
+const emptyState = (title, text) => `<div class="empty"><div class="art">${pieceSVG('N', 'w', TEAM.coral)}</div><h2>${title}</h2><p>${text}</p><button class="yellow" data-act="new">Start a game</button></div>`;
+
+function renderGames(root) {
+  const games = allGames(), t = tally(games), filter = view.filter || 'all';
+  if (!games.length) {
+    root.innerHTML = header('Games') + `<div class="wrap">${emptyState('No games yet', 'Every game you two play is kept here, with who won, how it ended and every move.')}</div>`;
+    return;
+  }
+  const test = { all: () => true, blue: g => g.result === 'blue', coral: g => g.result === 'coral', draw: g => g.result === 'draw', open: g => !g.result }[filter];
+  let month = '', rows = '';
+  for (const g of games.filter(test)) {
+    const m = new Date(g.startedAt).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    if (m !== month) { month = m; rows += `<h2>${m}</h2>`; }
+    rows += `<button class="gamerow ${g.result || 'open'}${isPlayer(g.result) ? ' ' + g.result : ''}" data-act="review" data-id="${esc(g.id)}"><i></i><div>
+      <b>${esc(resultWords(g))}</b>${dateWords(g.startedAt)}, ${timeWords(g.startedAt)}. ${whoColour(g)}.<br>${plural(moveCount(g), 'move')}, ${duration(g)}
+      ${g.mode === 'apart' ? '<span class="tag">Apart</span>' : ''}${reviewOf(g) ? '<span class="tag">Lesson ready</span>' : ''}</div></button>`;
+  }
+  const bar = p => `<span class="${p}" style="flex-grow:${t[p]}">${NAMES[p]} ${t[p]}</span>`;
+  root.innerHTML = header('Games') + `<div class="wrap">
+    <div class="h2h">${bar('coral')}${t.draw ? `<span style="flex-grow:${t.draw}">${t.draw}</span>` : ''}${bar('blue')}</div>
+    <p>${plural(games.length, 'game')}: ${NAMES.coral} won ${t.coral}, ${NAMES.blue} won ${t.blue}, ${plural(t.draw, 'draw')}, ${games.filter(g => !g.result).length} unfinished.</p>
+    <div class="chips">${[['all', 'All'], ['blue', `${NAMES.blue} won`], ['coral', `${NAMES.coral} won`], ['draw', 'Draws'], ['open', 'Unfinished']].map(([k, label]) => `<button data-act="filter" data-filter="${k}" aria-pressed="${k === filter}">${label}</button>`).join('')}</div>
+    ${rows || '<p class="flat">No games match this filter.</p>'}</div>`;
+}
+
+/* ---------- review ---------- */
+let reviewBoard = null, autoplay = null, confirmTimer = null;
+function stopAutoplay() { clearInterval(autoplay); autoplay = null; }
+function orientation(g) { return { flip: colourOf(g, g.mode === 'apart' && me() ? me() : 'blue') === 'b', team: c => TEAM[playerOf(g, c)] }; }
+function drawStatic(board, g, state, extra) {
+  const check = C.inCheck(state) ? C.kingSquare(state.b, state.t) : -1;
+  board.draw(state, Object.assign(orientation(g), { check }, extra));
+}
+function renderReview(root) {
+  const g = store.get(path(view.id));
+  if (!g || !validGame(g)) { go('games'); return; }
+  const replay = replayOf(g.moves), review = reviewOf(g);
+  if (view.ply === undefined) view.ply = g.moves.length;
+  view.ply = Math.min(view.ply, g.moves.length);
+  root.innerHTML = header(esc(resultWords(g)), 'games') + `<div class="wrap">
+    <p>${dateWords(g.startedAt)}, ${timeWords(g.startedAt)}. ${whoColour(g)}.</p>
+    <div class="boardwrap" id="rboard"></div>
+    ${review ? '<div><div class="eval" id="evalbar"></div><p class="small" id="evaltext"></p></div>' : ''}
+    <p class="say" id="rsay"></p>
+    <div class="stepper"><button data-act="first" aria-label="First move">|&lt;</button><button data-act="prev" aria-label="Previous move">&lt;</button><button data-act="next" aria-label="Next move">&gt;</button><button data-act="end" aria-label="Last move">&gt;|</button></div>
+    <div class="slider"><input type="range" id="slider" min="0" max="${g.moves.length}" value="${view.ply}" aria-label="Move number">
+      <div class="marks">${review ? review.moments.map(m => `<button class="${playerOf(g, m.side)}" data-act="ply" data-ply="${m.ply + 1}" style="left:${(m.ply + 1) / g.moves.length * 100}%" aria-label="Key moment for ${NAMES[playerOf(g, m.side)]}, move ${Coach.moveNumber(m.ply)}"></button>`).join('') : ''}</div></div>
+    <div class="row"><button id="bAuto" data-act="auto">${autoplay ? 'Stop' : 'Play it back'}</button>
+      ${canAnalyse(g) ? '<button class="yellow" data-act="lesson">Our lesson</button>' : ''}</div>
+    ${g.result ? '' : `<div class="row"><button class="ink" data-act="continue">Continue</button>${g.mode === 'apart' ? '<button data-act="toTable">Continue here at one table</button>' : `<button data-act="toApart" ${dbState === 'on' ? '' : 'disabled'}>Continue apart</button>`}</div>`}
+    <div class="flat moves" style="max-height:260px;flex:none" id="rmoves">${moveRows(g, replay, view.ply - 1, true) || '<p class="small" style="padding:0 12px">No moves yet.</p>'}</div>
+    <div class="flat"><label class="label" for="note">What to remember</label><textarea id="note" maxlength="600" placeholder="Write one thing from this game">${esc(g.note || '')}</textarea></div>
+    <button data-act="confirm" data-do="delete">Delete this game</button></div>`;
+  reviewBoard = new Board($('rboard'));
+  drawReviewPly();
+  $('slider').addEventListener('input', e => { stopAutoplay(); setPly(Number(e.target.value)); });
+  let noteTimer;
+  $('note').addEventListener('input', e => {
+    const value = e.target.value, id = view.id;
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => store.update(path(id), { note: value, updatedAt: Date.now() }), 700);
+  });
+  $('note').addEventListener('change', e => store.update(path(view.id), { note: e.target.value, updatedAt: Date.now() }));
+}
+function drawReviewPly(animate) {
+  const g = store.get(path(view.id)), replay = replayOf(g.moves), ply = view.ply, review = reviewOf(g);
+  const h = replay.hist[ply - 1];
+  drawStatic(reviewBoard, g, replay.states[ply], { last: h ? [h.from, h.to] : null, animate });
+  $('slider').value = ply;
+  $('rsay').textContent = h ? `${Coach.moveNumber(ply - 1)}. ${NAMES[playerOf(g, h.color)]}: ${h.text}` : 'The start of the game';
+  if (review) {
+    const whitePct = review.evals[ply], white = g.white;
+    $('evalbar').innerHTML = `<span class="${white}" style="width:${Number(whitePct)}%"></span><span class="${rival(white)}" style="width:${100 - Number(whitePct)}%"></span>`;
+    const lead = whitePct >= 50 ? white : rival(white), gap = Math.abs(whitePct - 50);
+    $('evaltext').textContent = gap < 8 ? 'About even' : `${NAMES[lead]} is ${gap < 25 ? 'a bit ahead' : gap < 45 ? 'well ahead' : 'winning'}`;
+  }
+  const rows = $('rmoves').querySelectorAll('button.mv');
+  rows.forEach((r, i) => r.classList.toggle('cur', i === ply - 1));
+  const cur = rows[ply - 1];
+  if (cur) $('rmoves').scrollTop = cur.offsetTop - $('rmoves').offsetTop - 90;
+}
+function setPly(ply) {
+  const g = store.get(path(view.id));
+  const next = Math.max(0, Math.min(g.moves.length, ply));
+  const forward = next === view.ply + 1;
+  view.ply = next;
+  drawReviewPly(forward ? lastAnimation(replayOf(g.moves.slice(0, next))) : null);
+}
+function toggleAutoplay() {
+  if (autoplay) stopAutoplay();
+  else {
+    const g = store.get(path(view.id));
+    if (view.ply >= g.moves.length) setPly(0);
+    autoplay = setInterval(() => {
+      if (view.name !== 'review' || view.ply >= store.get(path(view.id)).moves.length) {
+        stopAutoplay();
+        const b = $('bAuto');
+        if (b) b.textContent = 'Play it back';
+        return;
+      }
+      setPly(view.ply + 1);
+    }, 900);
+  }
+  $('bAuto').textContent = autoplay ? 'Stop' : 'Play it back';
+}
+
+/* ---------- puzzles ---------- */
+const puzzleKey = (gameId, ply) => `${gameId}-${ply}`;
+const solved = key => { const p = store.get('practice/' + key); return !!(p && p.solvedAt); };
+function allPuzzles(player) {
+  const out = [];
+  for (const g of allGames()) {
+    const review = reviewOf(g);
+    if (!review) continue;
+    for (const m of review.moments) if (playerOf(g, m.side) === player) out.push({ gameId: g.id, ply: m.ply, moment: m, player, at: g.startedAt });
+  }
+  return out;
+}
+function focusTheme(player) {
+  const loss = {}, count = {};
+  let used = 0;
+  for (const g of allGames()) {
+    const review = reviewOf(g);
+    if (!review || used >= 10) continue;
+    used++;
+    for (const m of review.moments) {
+      if (playerOf(g, m.side) !== player) continue;
+      loss[m.theme] = (loss[m.theme] || 0) + m.loss;
+      count[m.theme] = (count[m.theme] || 0) + 1;
+    }
+  }
+  const theme = Object.keys(loss).sort((a, b) => loss[b] - loss[a])[0];
+  return theme ? { theme, count: count[theme], games: used } : null;
+}
+function practiceQueue(player) {
+  const focus = focusTheme(player);
+  const sign = family().level[player] === 'simple' ? 1 : -1;
+  return allPuzzles(player).filter(p => !solved(puzzleKey(p.gameId, p.ply))).sort((a, b) =>
+    (b.moment.theme === (focus && focus.theme)) - (a.moment.theme === (focus && focus.theme)) ||
+    sign * (Coach.difficulty(a.moment) - Coach.difficulty(b.moment)) || b.at - a.at);
+}
+
+function renderLessons(root) {
+  const games = allGames().filter(canAnalyse);
+  if (!games.length) {
+    root.innerHTML = header('Lessons') + `<div class="wrap">${emptyState('Lessons come from your own games', 'After a game, each of you gets something that went well, one thing to work on, and puzzles made from your own positions. There is also one position to talk about together.')}</div>`;
+    return;
+  }
+  const card = p => {
+    const focus = focusTheme(p), mine = allPuzzles(p);
+    const done = mine.map(x => store.get('practice/' + puzzleKey(x.gameId, x.ply))).filter(x => x && x.solvedAt);
+    const left = mine.length - done.length;
+    return `<section class="field ${p}"><h2>${NAMES[p]}</h2>
+      ${focus ? `<h3>Focus now: ${Coach.THEMES[focus.theme].title}</h3><p>Came up ${plural(focus.count, 'time')} in ${focus.games === 1 ? 'the last checked game' : `the last ${focus.games} checked games`}. ${esc(Coach.THEMES[focus.theme][family().level[p]].habit)}</p>`
+        : '<p>Open a game’s lesson below and a focus will show here.</p>'}
+      <p>${plural(done.length, 'puzzle')} solved, ${done.filter(x => !x.hints).length} without a hint.</p>
+      <button data-act="practice" data-p="${p}" ${left ? '' : 'disabled'}>${left ? `Practice (${left} waiting)` : 'No puzzles waiting'}</button></section>`;
+  };
+  root.innerHTML = header('Lessons') + `<div class="wrap">${PLAYERS.map(card).join('')}<h2>Lesson from each game</h2>
+    ${games.map(g => `<button class="gamerow ${g.result || ''}" data-act="lesson" data-id="${esc(g.id)}"><i></i><div><b>${esc(resultWords(g))}</b>${dateWords(g.startedAt)}, ${plural(moveCount(g), 'move')}${reviewOf(g) ? '<span class="tag">Lesson ready</span>' : ''}</div></button>`).join('')}</div>`;
+}
+
+function renderLesson(root) {
+  const g = store.get(path(view.id));
+  if (!g || !validGame(g)) { go('lessons'); return; }
+  const head = header('Our lesson', 'lessons') + `<div class="wrap"><div class="flat"><h2>${esc(resultWords(g))}</h2>
+    <p>${dateWords(g.startedAt)}, ${timeWords(g.startedAt)}. ${whoColour(g)}. ${plural(moveCount(g), 'move')}.</p></div>`;
+  const review = reviewOf(g);
+  if (!review) {
+    let body;
+    if (!canAnalyse(g)) body = '<p>A lesson needs a finished game, or at least four moves each. Keep playing.</p>';
+    else if (job && job.id === view.id && job.error) body = `<p>The move checker didn't start on this device. The game is saved; try the lesson again later.</p><button class="yellow" data-act="retryAnalysis">Try again</button>`;
+    else if (job && job.id === view.id && job.elsewhere) body = `<p>The other device is checking this game. The lesson will show here when it is ready.</p><button data-act="retryAnalysis">Try again</button>`;
+    else body = `<h3>Getting your lesson ready</h3><p id="progress" role="status">Checking move ${job && job.id === view.id ? Math.max(1, job.i - 1) : 1} of ${g.moves.length}</p>`;
+    root.innerHTML = head + `<div class="flat">${body}</div></div>`;
+    if (canAnalyse(g) && !(job && job.id === view.id && (job.error || job.elsewhere || job.running))) setTimeout(() => startAnalysis(view.id), 0);
+    else if (job && job.id === view.id) job.quiet = false;
+    return;
+  }
+  const notes = lessonNotes(g, review);
+  const section = p => {
+    const side = colourOf(g, p), n = notes[p];
+    const mine = review.moments.filter(m => m.side === side);
+    const top = mine.slice().sort((a, b) => b.loss - a.loss)[0];
+    return `<section class="field ${p}" data-section="${p}"><h2>${NAMES[p]}</h2>
+      <p>Strong moves: ${review.summary[side].strong} of ${review.summary[side].total}</p>
+      <h3>What went well</h3><p data-part="well">${esc(n.well)}</p>
+      <h3>Work on this${top ? ': ' + Coach.THEMES[top.theme].title : ''}</h3><p data-part="work">${esc(n.work)}</p>
+      ${n.about ? `<p class="about">${esc(n.about)}</p>` : ''}<p><b>${esc(n.habit)}</b></p>
+      ${mine.map((m, i) => `<button class="puzzlebtn" data-act="puzzle" data-ply="${m.ply}"><span>Puzzle ${i + 1}: move ${Coach.moveNumber(m.ply)}</span>${solved(puzzleKey(view.id, m.ply)) ? '<span class="star">★ Solved</span>' : '<span>Try it</span>'}</button>`).join('')}
+      </section>`;
+  };
+  const talkPly = notes.talk.ply;
+  root.innerHTML = head + `<h2>${esc(notes.headline)}</h2>${section('coral')}${section('blue')}
+    <div class="flat"><h2>Talk about it together</h2><p>${esc(notes.talk.question)}</p><div class="boardwrap" id="tboard"></div>
+    <p class="say" id="answer">${view.shown ? esc(notes.talk.answer) : ''}</p>
+    ${view.shown ? '' : '<button class="yellow" data-act="answer">Show the answer</button>'}</div>
+    <button data-act="review">Look through the game</button></div>`;
+  const moment = review.moments.find(m => m.ply === talkPly);
+  const best = view.shown && moment ? C.uciToMove(replayOf(g.moves).states[talkPly], moment.best.uci) : null;
+  drawStatic(new Board($('tboard')), g, replayOf(g.moves).states[talkPly], { hint: best ? [best.from, best.to] : null });
+}
+
+/* ---------- puzzle player ---------- */
+let puzzle = null;
+function openPuzzle(gameId, ply, from) {
+  const g = store.get(path(gameId)), review = reviewOf(g);
+  const moment = review && review.moments.find(m => m.ply === ply);
+  if (!moment) return;
+  const key = puzzleKey(gameId, ply), saved = store.get('practice/' + key) || {};
+  puzzle = {
+    key, gameId, ply, moment, from, player: playerOf(g, moment.side), state: C.fromFEN(moment.fen), shownState: null,
+    tries: saved.tries || 0, hints: 0, usedHints: saved.hints || 0, solved: false, selected: -1, busy: false, message: '', turned: false, board: null
+  };
+  go('puzzle');
+}
+function savePractice() {
+  const p = puzzle, old = store.get('practice/' + p.key) || {};
+  store.set('practice/' + p.key, {
+    player: p.player, gameId: p.gameId, ply: p.ply, theme: p.moment.theme, tries: p.tries, hints: p.usedHints,
+    solvedAt: old.solvedAt || (p.solved ? Date.now() : null), updatedAt: Date.now()
+  });
+}
+function renderPuzzle(root) {
+  if (!puzzle) { go('lessons'); return; }
+  const p = puzzle, m = p.moment, turn = p.state.t === 'w' ? 'White' : 'Black';
+  root.innerHTML = header(`${NAMES[p.player]}'s puzzle`, 'puzzleBack') + `<div class="wrap ${p.turned ? 'turned-page' : ''}">
+    <div class="field ${p.player}"><h3>${turn} to move. Find a better move than the one you played.</h3><p>You played ${esc(m.played.san)}: ${esc(m.played.text.toLowerCase())}.</p></div>
+    <p class="say" id="pmsg" role="status"></p>
+    <div class="boardwrap" id="zboard"></div>
+    <div class="row" id="pbtns"></div></div>`;
+  p.board = new Board($('zboard'), { down: puzzleDown, drop: (a, b) => { p.selected = a; return puzzleTry(a, b); } });
+  drawPuzzle();
+}
+function drawPuzzle(animate) {
+  const p = puzzle, state = p.shownState || p.state;
+  const g = store.get(path(p.gameId));
+  const hint = [];
+  const best = C.uciToMove(p.state, p.moment.best.uci);
+  if (!p.solved && p.hints >= 1) hint.push(best.from);
+  if (!p.solved && p.hints >= 2) hint.push(best.to);
+  p.board.draw(state, {
+    flip: p.state.t === 'b', team: c => TEAM[playerOf(g, c)], sel: p.selected, rotated: p.turned, hint, animate,
+    targets: p.selected >= 0 ? C.legalMoves(p.state).filter(x => x.from === p.selected).map(x => x.to) : null,
+    check: C.inCheck(state) ? C.kingSquare(state.b, state.t) : -1
+  });
+  $('pmsg').textContent = p.message;
+  const next = practiceQueue(p.player).filter(x => puzzleKey(x.gameId, x.ply) !== p.key)[0];
+  $('pbtns').innerHTML = (p.solved
+    ? `${next ? '<button class="yellow" data-act="nextPuzzle">Next puzzle</button>' : ''}<button data-act="puzzleBack">${p.from === 'practice' ? 'Back to lessons' : 'Back to the lesson'}</button>`
+    : `<button data-act="hint" ${p.hints >= 2 || p.busy ? 'disabled' : ''}>Hint</button>`) + '<button data-act="turn">Turn around</button>';
+}
+function puzzleDown(sq) {
+  unlockAudio();
+  const p = puzzle;
+  if (p.solved || p.busy) return false;
+  if (p.selected >= 0 && p.selected !== sq && puzzleTry(p.selected, sq)) return false;
+  const mine = p.state.b[sq] && C.colorOf(p.state.b[sq]) === p.state.t;
+  p.selected = mine ? sq : -1;
+  drawPuzzle();
+  return mine;
+}
+function puzzleTry(from, to) {
+  const p = puzzle;
+  if (p.solved || p.busy) return false;
+  const options = C.legalMoves(p.state).filter(x => x.from === from && x.to === to);
+  if (!options.length) return false;
+  const move = options.find(x => p.moment.good.includes(C.moveToUci(x))) || options[0];
+  attempt(p, move);
+  return true;
+}
+async function attempt(p, move) {
+  const uci = C.moveToUci(move), d = C.describe(p.state, move);
+  p.selected = -1;
+  p.tries++;
+  p.shownState = d.next;
+  const animate = { from: move.from, to: move.to };
+  if (p.moment.good.includes(uci) || d.mate) {
+    p.solved = true;
+    const habit = Coach.THEMES[p.moment.theme][family().level[p.player]].habit;
+    const lead = d.mate ? 'Checkmate.' : uci === p.moment.best.uci ? 'That is the best move.' : `Strong move. The top choice was ${p.moment.best.san}.`;
+    p.message = `★ ${lead} ${d.text}. ${habit}`;
+    savePractice();
+    sound(d.mate ? 'win' : 'check');
+    drawPuzzle(animate);
+    return;
+  }
+  p.busy = true;
+  p.message = uci === p.moment.played.uci ? 'That is the move from the game. Looking at the answer' : 'Looking at the answer';
+  savePractice();
+  sound('move');
+  drawPuzzle(animate);
+  let effect = '';
+  try {
+    if (!C.legalMoves(d.next).length) effect = 'That leaves them with no move at all, so the game would be a draw';
+    else if (uci === p.moment.played.uci && p.moment.reply) effect = p.moment.reply.effect;
+    else {
+      const lines = await getEngine().search(C.toFEN(d.next), { depth: 9, movetime: 300 });
+      const reply = C.uciToMove(d.next, lines[0].pv[0]);
+      if (reply) effect = Coach.replyWords(d.next, reply);
+    }
+  } catch (e) {
+    const capture = C.legalMoves(d.next).find(x => d.next.b[x.to] && Coach.see(d.next, x) > 0);
+    effect = capture ? Coach.replyWords(d.next, capture) : '';
+  }
+  if (puzzle !== p) return;
+  p.busy = false;
+  p.message = `${effect || 'There is a stronger move'}. Try again.`;
+  p.shownState = null;
+  if (view.name === 'puzzle') {
+    drawPuzzle();
+  }
+}
+
+/* ---------- taps ---------- */
+function confirmTap(button, run) {
+  if (button.dataset.sure) { run(); return; }
+  button.dataset.sure = '1';
+  const label = button.textContent;
+  button.textContent = 'Tap again to ' + (button.dataset.do === 'resign' ? 'resign' : button.dataset.do === 'draw' ? 'agree the draw' : 'delete');
+  button.classList.add('ink');
+  clearTimeout(confirmTimer);
+  confirmTimer = setTimeout(() => { delete button.dataset.sure; button.textContent = label; button.classList.remove('ink'); }, 4000);
+}
+const actions = {
+  play: () => { const g = underWay(); if (g) openPlay(g.id); else openNewSheet(); },
+  new: () => openNewSheet(),
+  games: () => go('games'),
+  lessons: () => go('lessons'),
+  home: () => go('home'),
+  close: () => { closeSheet(); renderBanner(); },
+  pick: b => pick(b.dataset.key, b.dataset.value),
+  start: () => startFromForm(),
+  join: b => join(b.dataset.id),
+  iam: b => { setSide(b.dataset.p); closeSheet(); const then = afterDevice; afterDevice = null; if (then) then(); refresh(); },
+  settings: openSettings,
+  names: openNames, choose, saveNames,
+  whoPlays: () => openSheet('who', `<h2>Who plays on this device?</h2>${seats().map(([p, label]) => `<button data-act="seat" data-p="${p}">${label}</button>`).join('')}<button data-act="close">Cancel</button>`),
+  seat: b => {
+    setSide(b.dataset.p);
+    if (view.name === 'gate') { enterHome(); return; }
+    closeSheet();
+    refresh();
+  },
+  copyLink, copyNow,
+  addCode: () => showGate(),
+  submitCode: () => submitCode($('code').value),
+  local: () => { if (dbState !== 'off') playLocally(); enterHome(); },
+  soundSettings: () => { saveSettings({ sound: !settings().sound }); openSettings(); },
+  hideHint: () => { store.setLocal('hintSeen', true); $('hint').hidden = true; },
+  undo, pause: togglePause, menu: openMenu,
+  moves: b => {
+    const g = playGame();
+    openSheet('moves', `<h2>Moves</h2><div class="flat moves" style="max-height:50vh;flex:none">${moveRows(g, replayOf(g.moves), g.moves.length - 1) || '<p style="padding:0 12px">No moves yet.</p>'}</div><button class="yellow" data-act="close">Back to the game</button>`, b.dataset.rot === 'true');
+  },
+  promote: b => { const uci = b.dataset.uci; closeSheet(); play(uci); },
+  confirm: b => confirmTap(b, () => {
+    if (b.dataset.do === 'resign') endGame(rival(b.dataset.p), 'resign');
+    else if (b.dataset.do === 'draw') endGame('draw', 'agreed');
+    else {
+      const id = view.id;
+      store.remove(path(id));
+      for (const p of practice()) if (p.gameId === id) store.remove('practice/' + p.id);
+      if (store.local('current') === id) store.setLocal('current', null);
+      if (job && job.id === id) job.cancel = true;
+      go('games');
+    }
+  }),
+  flip: () => { saveSettings({ flip: !settings().flip }); openMenu(); renderPlayKeepSheet(); },
+  sound: () => { saveSettings({ sound: !settings().sound }); openMenu(); },
+  toTable: () => convert(view.id, 'table'),
+  toApart: () => convert(view.id, 'apart'),
+  askUndo: () => { const g = playGame(); if (g && canAskUndo(g)) patchGame({ undoAsk: { by: me(), plies: g.moves.length } }); },
+  allow: () => answerUndo(true),
+  refuse: () => answerUndo(false),
+  offerDraw: () => { closeSheet(); patchGame({ drawAsk: { by: me() } }); },
+  acceptDraw: () => endGame('draw', 'agreed'),
+  declineDraw: () => patchGame({ drawAsk: null }),
+  say: b => { const say = { by: me(), text: b.dataset.text, at: Date.now() }; showBubble(say); patchGame({ say }); },
+  lesson: b => { const id = b.dataset.id || view.id; go('lesson', { id }); },
+  rematch: b => {
+    const g = store.get(path(b.dataset.id));
+    $('result').hidden = true;
+    stopConfetti();
+    /* apart: if the other device already started the rematch, join that one */
+    const already = g.mode === 'apart' && allGames().find(x => x.mode === 'apart' && !x.result && x.startedAt > g.startedAt);
+    if (already) { join(already.id); return; }
+    startGame({ mode: g.mode, white: rival(g.white), tc: g.tc });
+  },
+  filter: b => { view.filter = b.dataset.filter; renderPage(); },
+  review: b => go('review', { id: b.dataset.id || view.id }),
+  first: () => { stopAutoplay(); setPly(0); },
+  prev: () => { stopAutoplay(); setPly(view.ply - 1); },
+  next: () => { stopAutoplay(); setPly(view.ply + 1); },
+  end: () => { stopAutoplay(); setPly(1e9); },
+  ply: b => { if (view.name === 'review') { stopAutoplay(); setPly(Number(b.dataset.ply)); } },
+  auto: toggleAutoplay,
+  continue: () => openPlay(view.id),
+  answer: () => { view.shown = true; renderPage(); },
+  retryAnalysis: () => { job = null; startAnalysis(view.id); renderPage(); },
+  puzzle: b => { puzzleReturn = view.id; openPuzzle(view.id, Number(b.dataset.ply), 'lesson'); },
+  practice: b => { const next = practiceQueue(b.dataset.p)[0]; if (next) openPuzzle(next.gameId, next.ply, 'practice'); },
+  nextPuzzle: () => { const next = practiceQueue(puzzle.player).filter(x => puzzleKey(x.gameId, x.ply) !== puzzle.key)[0]; if (next) openPuzzle(next.gameId, next.ply, puzzle.from); },
+  puzzleBack: () => { if (puzzle && puzzle.from === 'lesson') go('lesson', { id: puzzleReturn || puzzle.gameId }); else go('lessons'); },
+  hint: () => { puzzle.hints++; puzzle.usedHints++; puzzle.message = puzzle.hints === 1 ? 'Look at the highlighted piece.' : 'Move it to the other highlighted square.'; savePractice(); drawPuzzle(); },
+  turn: () => { puzzle.turned = !puzzle.turned; renderPuzzle($('s-page')); }
+};
+let puzzleReturn = null;
+function renderPlayKeepSheet() { if (view.name === 'play') renderPlay(); }
+document.addEventListener('click', e => {
+  unlockAudio();
+  const b = e.target.closest('[data-act]');
+  if (!b || b.disabled) return;
+  const run = actions[b.dataset.act];
+  if (run) run(b);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('sheet').hidden) closeSheet();
+  if (e.key === 'Enter' && e.target.id === 'code') submitCode(e.target.value);
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('sq')) e.preventDefault();
+});
+
+/* ---------- start ---------- */
+try {
+  for (const [id, type, colour, team] of [['deco1', 'N', 'w', TEAM.coral], ['deco2', 'R', 'b', TEAM.coral], ['deco3', 'Q', 'w', TEAM.blue], ['deco4', 'B', 'b', TEAM.blue]]) {
+    $(id).innerHTML = pieceSVG(type, colour, team);
+  }
+  syncNames();
+  start().catch(e => console.error(e));
+} catch (e) { console.error(e); }
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('./sw.js').catch(e => console.warn('no offline copy', e.message));
+})();
+</script>
+</body>
+</html>

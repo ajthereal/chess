@@ -1,0 +1,16 @@
+// Original piece set, viewBox 0 0 48 48. body = main fill, base = plate tinted in the player's team colour.
+// pieceSVG('N','w','#2457e6') -> svg string. Light comes from the left.
+const PIECE_SHAPES = {
+  P: { body: '<circle cx="24" cy="15" r="7"/><path d="M17.5 23.5h13c.9 0 1.3 1.1.6 1.7-2.6 2.2-2.2 6.300 1.900 10.800h-18c4.100-4.500 4.500-8.600 1.900-10.800-.7-.6-.3-1.700.6-1.700z"/>', shade: '<path d="M26 8.300a7 7 0 0 1-1 13.600c3-2.500 3.700-9.500 1-13.600zM27 23.500h3.500c.9 0 1.300 1.100.6 1.700-2.600 2.200-2.200 6.300 1.900 10.800h-5.500c-1.500-4-2-8-.5-12.500z"/>', line: '' },
+  R: { body: '<path d="M12 8h5.500v4h3.700V8h5.600v4h3.700V8H36v9.500l-4 3.500 1.500 15h-19L16 21l-4-3.500z"/>', shade: '<path d="M30.500 8H36v9.500L32 21l1.500 15h-5l-.7-15 2.700-3.500z"/>', line: '<path d="M16.200 21h15.600"/>' },
+  N: { body: '<path d="M14.500 36c-.5-7 5.500-10 7.500-14.500-2.500.6-4.500 1.800-6.200 3.600-1.500 1.500-4.700.7-5.300-1.800-.4-1.500.2-2.600 1.200-4L17 11.500l.6-5.500 4.700 3.200C31.500 9 37 16 36.500 26c-.1 4-1.300 7-2.500 10z"/>', shade: '<path d="M22.300 9.200C31.500 9 37 16 36.500 26c-.1 4-1.300 7-2.500 10h-6c4-9 3.500-20-5.700-26.800z"/>', line: '<circle cx="19.800" cy="15.300" r="1.500" class="eye"/>' },
+  B: { body: '<circle cx="24" cy="7.500" r="2.700"/><path d="M24 10c6 4.500 8.500 9 8 13-.3 2.300-1.800 4-4 5h-8c-2.200-1-3.700-2.700-4-5-.5-4 2-8.500 8-13z"/><path d="M19 28h10c.3 3.200 1.500 5.600 4 8H15c2.500-2.400 3.700-4.800 4-8z"/>', shade: '<path d="M24 10c6 4.500 8.500 9 8 13-.3 2.300-1.800 4-4 5h-3c3.500-5 3-12.500-1-18zM26 28h3c.3 3.200 1.500 5.600 4 8h-5.500c-1.200-2.500-1.600-5-1.500-8z"/>', line: '<path d="M27.800 15.500l-4.300 5.700M19.200 28h9.600"/>' },
+  Q: { body: '<path d="M9 13.500l7 7 2-11 6 9.500 6-9.500 2 11 7-7-4.500 16.500H13.500z"/><circle cx="8.700" cy="12" r="2.700"/><circle cx="17.800" cy="8" r="2.700"/><circle cx="30.200" cy="8" r="2.700"/><circle cx="39.300" cy="12" r="2.700"/><path d="M14 30h20l-1 6H15z"/>', shade: '<path d="M39 13.500L34.500 30 33 36h-5l1.500-6 .5-20.500 2 11z"/>', line: '<path d="M13.700 30h20.600"/>' },
+  K: { body: '<path d="M22 3h4v3.200h3.200v4H26V14h-4v-3.800h-3.200v-4H22z"/><path d="M24 17c2-4.500 13-5 14 2.500.6 4.500-3 7.500-4.500 10.500h-19C13 27 9.400 24 10 19.500 11 12 22 12.500 24 17z"/><path d="M14 30h20l-1 6H15z"/>', shade: '<path d="M31 13.800c3.500.3 6.500 2 7 5.700.6 4.500-3 7.500-4.500 10.500L33 36h-5l1.500-6c3-5 4-11 1.500-16.200z"/>', line: '<path d="M14 30h20M24 17v9"/>' }
+};
+function pieceSVG(type, color, team) {
+  const s = PIECE_SHAPES[type], w = color === 'w';
+  const fill = w ? '#fffdf6' : '#2a2940', shade = w ? '#e3dccb' : '#17162a', ink = w ? '#23223a' : '#0d0c1a', line = w ? '#23223a' : '#c9c6e6';
+  return `<svg class="piece" viewBox="0 0 48 48" aria-hidden="true"><ellipse cx="24" cy="43.300" rx="15.500" ry="2.700" fill="#000" opacity=".2"/><g stroke="${ink}" stroke-width="1.800" stroke-linejoin="round" stroke-linecap="round"><g fill="${fill}">${s.body}</g><g fill="${shade}" stroke="none">${s.shade}</g><g fill="none">${s.body}</g><g fill="none" stroke="${line}" stroke-width="1.700">${s.line.replace('class="eye"', `fill="${line}" stroke="none"`)}</g><rect x="10" y="36" width="28" height="6.500" rx="2.500" fill="${team}"/></g></svg>`;
+}
+if (typeof module !== 'undefined') module.exports = { pieceSVG };

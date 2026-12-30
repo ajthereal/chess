@@ -1,0 +1,813 @@
+"""python3 tests/e2e.py [gate|table|apart|offline|lessons|public|all]"""
+import faulthandler, json, re, shutil, sys, tempfile, traceback
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+import server
+
+ROOT = server.ROOT
+SHOTS = ROOT / 'shots'
+PUBLISH = ['index.html', 'chess.js', 'coach.js', 'store.js', 'cloud.js', 'pieces.js', 'stockfish.js', 'sw.js', 'manifest.webmanifest', 'README.md', 'CLAUDE.md',
+           'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'fonts/lilita-one-latin-400-normal.woff2',
+           'fonts/nunito-latin-600-normal.woff2', 'fonts/nunito-latin-800-normal.woff2', 'licenses/stockfish-GPLv3.txt', 'licenses/fonts-OFL.txt']
+srv = server.start()
+ORIGIN = f'http://127.0.0.1:{srv.server_address[1]}'
+BASE = ORIGIN + '/index.html'
+errors, passed, failed, outside = [], [], [], []
+expect.set_options(timeout=15000)
+
+
+def sq(name):
+    return (8 - int(name[1])) * 8 + 'abcdefgh'.index(name[0])
+
+
+def new_page(browser, mock, label, size=(820, 1180), local=None, url=BASE, sw=False, agent=None):
+    """local: items put into localStorage before the first load."""
+    ctx = browser.new_context(viewport={'width': size[0], 'height': size[1]}, has_touch=True,
+                              service_workers='allow' if sw else 'block', **({'user_agent': agent} if agent else {}))
+    switches = mock.attach(ctx)
+    if local:
+        ctx.add_init_script(f"if(!sessionStorage.getItem('seeded')){{for(const [k,v] of Object.entries({json.dumps(local)}))localStorage.setItem(k,v);sessionStorage.setItem('seeded',1)}}")
+    page = ctx.new_page()
+    page.on('console', lambda m: m.type == 'error' and errors.append(f'{label}: {m.text}'))
+    page.on('pageerror', lambda e: errors.append(f'{label}: {e}'))
+    page.on('request', lambda r: None if r.url.startswith('http://127.0.0.1') or server.HOST.match(r.url) or r.url.startswith(('data:', 'blob:')) else outside.append(r.url))
+    page.goto(url)
+    return ctx, page, switches
+
+
+def joined(mock, family, side):
+    return {'duelchess.code': family.code, 'duelchess1': json.dumps({'docs': {}, 'queue': {}, 'synced': {}, 'local': {'device': side}})}
+
+
+def shot(page, name):
+    page.evaluate('document.fonts.ready')
+    page.wait_for_timeout(350)
+    size = page.viewport_size
+    page.screenshot(path=str(SHOTS / f"{name}-{size['width']}x{size['height']}.png"))
+
+
+def shots_all(page, name):
+    old = page.viewport_size
+    for w, h in [(820, 1180), (1180, 820), (390, 844)]:
+        page.set_viewport_size({'width': w, 'height': h})
+        page.wait_for_timeout(250)
+        shot(page, name)
+        over = page.evaluate('document.documentElement.scrollWidth - innerWidth')
+        assert over <= 0, f'{name} {w}: sideways scroll {over}'
+    page.set_viewport_size(old)
+
+
+def tap(page, a, b=None, scope='#boardbox'):
+    page.click(f'{scope} .sq[data-sq="{sq(a)}"]')
+    if b:
+        page.click(f'{scope} .sq[data-sq="{sq(b)}"]')
+
+
+def piece(page, square, scope='#boardbox'):
+    loc = page.locator(f'{scope} .pc[data-sq="{square}"]:not(.pop)')
+    return loc.get_attribute('data-piece') if loc.count() else ''
+
+
+def moves(page, *seq):
+    for m in seq:
+        tap(page, m[:2], m[2:4])
+        page.wait_for_timeout(60)
+
+
+def act(page, name, scope=''):
+    page.locator(f'{scope} [data-act="{name}"]:visible').first.click()
+
+
+def pick(page, key, value):
+    page.click(f'#sheet [data-key="{key}"][data-value="{value}"]')
+
+
+def state(page):
+    return page.evaluate("JSON.parse(localStorage.getItem('duelchess1'))")
+
+
+def games(page):
+    return {p[6:]: d for p, d in state(page)['docs'].items() if p.startswith('games/')}
+
+
+def until(page, what, test, seconds=20):
+    for _ in range(int(seconds * 10)):
+        if test():
+            return
+        page.wait_for_timeout(100)
+    raise AssertionError('never happened: ' + what)
+
+
+def check(name, fn):
+    try:
+        fn()
+        passed.append(name)
+        print('PASS', name, flush=True)
+    except Exception as e:
+        failed.append(name)
+        print('FAIL', name, '->', str(e).split('\n')[0][:300], flush=True)
+        traceback.print_exc(limit=3)
+
+
+def home(page):
+    page.goto(BASE)
+    expect(page.locator('#s-home')).to_be_visible()
+
+
+def open_sheet(page):
+    expect(page.locator('#s-home')).to_be_visible()
+    (page.locator('#bNew') if page.locator('#bNew').is_visible() else page.locator('#bPlay')).click()
+
+
+def new_game(page, where='table', white=None, tc=None):
+    if page.locator('#s-home:visible').count() == 0:
+        home(page)
+    open_sheet(page)
+    pick(page, 'where', where)
+    if white:
+        pick(page, 'white', white)
+    if tc is not None:
+        pick(page, 'min', tc)
+    act(page, 'start', '#sheet')
+
+
+def resign(page, side):
+    act(page, 'menu', '#s-play')
+    button = page.locator(f'#sheet [data-do="resign"][data-p="{side}"]')
+    button.click()
+    expect(button).to_have_text('Tap again to resign')
+    button.click()
+
+
+# ---------------------------------------------------------------- first run
+def gate(browser):
+    mock = server.Server()
+    family = mock.family()
+
+    def wrong_then_right():
+        ctx, page, switches = new_page(browser, mock, 'gate', size=(390, 844))
+        expect(page.locator('#s-gate')).to_contain_text('Enter your family code')
+        shots_all(page, 'gate-code')
+        page.fill('#code', 'nope')
+        act(page, 'submitCode', '#s-gate')
+        expect(page.locator('.err')).to_have_text("That code didn't match. Check it and try again.")
+        page.fill('#code', server.new_code())
+        page.press('#code', 'Enter')
+        expect(page.locator('.err')).to_have_text("That code didn't match. Check it and try again.")
+        shot(page, 'gate-wrong')
+        switches['down'] = True
+        page.fill('#code', family.code)
+        act(page, 'submitCode', '#s-gate')
+        expect(page.locator('.err')).to_have_text("Can't reach the game server. Check the internet.")
+        switches['down'] = False
+        page.fill('#code', '  ' + family.code.lower().replace('-', ' ') + ' ')
+        act(page, 'submitCode', '#s-gate')
+        expect(page.locator('#s-gate')).to_contain_text('Who plays on this device?')
+        shots_all(page, 'gate-who')
+        assert page.url.endswith('#f=' + family.code), page.url
+        page.click('[data-act="seat"][data-p="coral"]')
+        expect(page.locator('#s-home')).to_be_visible()
+        page.reload()
+        expect(page.locator('#s-home')).to_be_visible()
+        assert state(page)['local']['device'] == 'coral'
+        assert switches['keys'] == {(next(iter(switches['keys']))[0], None)}, 'key in apikey only'
+        ctx.close()
+
+    def link():
+        ctx, page, _ = new_page(browser, mock, 'link', url=BASE + '#f=' + family.code.replace('-', '').lower())
+        expect(page.locator('#s-gate')).to_contain_text('Who plays on this device?')
+        page.click('[data-act="seat"][data-p="both"]')
+        expect(page.locator('#s-home')).to_be_visible()
+        assert page.url.endswith('#f=' + family.code)
+        # Back walks through the screens and the address keeps the code
+        act(page, 'games', '#s-home')
+        expect(page.locator('#s-page')).to_be_visible()
+        assert page.url.endswith('#f=' + family.code)
+        page.go_back()
+        expect(page.locator('#s-home')).to_be_visible()
+        assert page.url.endswith('#f=' + family.code)
+        ctx.close()
+
+    def bad_link():
+        ctx, page, _ = new_page(browser, mock, 'badlink', url=BASE + '#f=' + server.new_code())
+        expect(page.locator('.err')).to_have_text("That code didn't match. Check it and try again.")
+        ctx.close()
+
+    def ios_hint():
+        ctx, page, _ = new_page(browser, mock, 'ios', size=(390, 844), local=joined(mock, family, 'blue'),
+                                agent='Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1')
+        expect(page.locator('#hint')).to_contain_text('Tap Share, then Add to Home Screen.')
+        shot(page, 'home-ios-hint')
+        act(page, 'hideHint', '#hint')
+        page.reload()
+        expect(page.locator('#s-home')).to_be_visible()
+        expect(page.locator('#hint')).to_be_hidden()
+        ctx.close()
+
+    def local_then_code():
+        fresh = mock.family()
+        ctx, page, _ = new_page(browser, mock, 'local', size=(390, 844))
+        act(page, 'local', '#s-gate')
+        expect(page.locator('#save')).to_have_text('Saved on this device only')
+        act(page, 'play', '#s-home')
+        expect(page.locator('#sheet [data-value="apart"]')).to_be_disabled()
+        expect(page.locator('#sheet')).to_contain_text('Playing apart needs the family code on this device')
+        shot(page, 'newgame-nocode')
+        pick(page, 'white', 'blue')
+        pick(page, 'min', 0)
+        act(page, 'start', '#sheet')
+        moves(page, 'f2f3', 'e7e5', 'g2g4', 'd8h4')
+        expect(page.locator('#result h2').first).to_have_text('Coral wins by checkmate!')
+        act(page, 'home', '#result [data-for="blue"]')
+        act(page, 'settings', '#s-home')
+        shot(page, 'menu')
+        act(page, 'names', '#sheet')
+        page.fill('#name-blue', 'Rook <b>')
+        page.fill('#name-coral', 'Comet')
+        pick(page, 'usual', 'coral')
+        shot(page, 'names')
+        act(page, 'saveNames', '#sheet')
+        expect(page.locator('#nameCoral')).to_have_text('Comet')
+        expect(page.locator('#nameBlue')).to_have_text('Rook b')
+        act(page, 'play', '#s-home')
+        pick(page, 'min', 5)
+        expect(page.locator('#sheet')).to_contain_text('Give Rook b more time')
+        act(page, 'close', '#sheet')
+        assert not fresh.docs
+        act(page, 'settings', '#s-home')
+        act(page, 'addCode', '#sheet')
+        page.fill('#code', fresh.code)
+        act(page, 'submitCode', '#s-gate')
+        page.click('[data-act="seat"][data-p="both"]')
+        until(page, 'upload', lambda: len(fresh.games()) == 1 and fresh.get('settings/family'))
+        assert list(fresh.games().values())[0]['result'] == 'coral'
+        assert fresh.get('settings/family')['names']['coral'] == 'Comet'
+        expect(page.locator('#save')).to_have_text('Saved')
+        act(page, 'settings', '#s-home')
+        act(page, 'copyLink', '#sheet')
+        expect(page.locator('#link')).to_have_value(BASE + '#f=' + fresh.code)
+        ctx.close()
+
+    check('gate: wrong code, no server, forgiving entry, who plays', wrong_then_right)
+    check('gate: link code, Back keeps the code in the address', link)
+    check('gate: wrong link code', bad_link)
+    check('gate: iOS Home Screen hint', ios_hint)
+    check('gate: play without a code, then add it and upload', local_then_code)
+    errors[:] = [e for e in errors if not (e.startswith('gate:') and 'ERR_INTERNET_DISCONNECTED' in e)]   # the cut-off step
+
+
+# ---------------------------------------------------------------- one table
+def table(browser):
+    mock = server.Server()
+    family = mock.family()
+    ctx, page, _ = new_page(browser, mock, 'table', local=joined(mock, family, 'both'))
+
+    def home_and_sheet():
+        expect(page.locator('#fact')).to_have_text('Your first finished game goes on the board')
+        shots_all(page, 'home-empty')
+        for name in ['games', 'lessons']:
+            act(page, name, '#s-home')
+            shot(page, name + '-empty')
+            act(page, 'home', '#s-page')
+        act(page, 'play', '#s-home')
+        expect(page.locator('#sheet [data-value="table"]')).to_have_attribute('aria-pressed', 'true')
+        shots_all(page, 'newgame')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        assert page.evaluate('[...document.querySelectorAll("#sheet .seg button")].every(b => b.scrollWidth <= b.clientWidth)'), 'a choice overflows its pill'
+        page.set_viewport_size({'width': 820, 'height': 1180})
+        pick(page, 'white', 'blue')
+        pick(page, 'min', 10)
+        pick(page, 'extra', 5)
+        act(page, 'start', '#sheet')
+        expect(page.locator('#p-bot [data-clock="blue"]')).to_have_text('10:00')
+        expect(page.locator('#p-top [data-clock="coral"]')).to_have_text('15:00')
+        assert 'rot' in page.get_attribute('#p-top', 'class')
+        assert page.locator('#boardbox .pc.turned').count() == 16
+
+    def play_to_mate():
+        moves(page, 'e2e4', 'e7e5', 'd1h5', 'b8c6', 'f1c4')
+        expect(page.locator('#p-top')).to_contain_text('Your move')
+        tap(page, 'g8')
+        assert page.locator('#boardbox .sq.t').count() == 3
+        assert page.locator('#p-top .moves').count() == 1 and page.locator('[data-act="moves"]').count() == 0, 'move list shown on an iPad'
+        shots_all(page, 'play')
+        tap(page, 'g8', 'f6')
+        page.wait_for_timeout(100)
+        a = page.locator(f'#boardbox .sq[data-sq="{sq("h5")}"]').bounding_box()
+        b = page.locator(f'#boardbox .sq[data-sq="{sq("f7")}"]').bounding_box()
+        page.mouse.move(a['x'] + 20, a['y'] + 20)
+        page.mouse.down()
+        page.mouse.move(b['x'] + 20, b['y'] + 20, steps=8)
+        page.mouse.up()
+        expect(page.locator('#result .rhalf')).to_have_count(2)
+        expect(page.locator('#result h2').first).to_have_text('Blue wins by checkmate!')
+        page.wait_for_timeout(2700)
+        expect(page.locator('#result [data-king]')).to_have_count(1)
+        shots_all(page, 'result')
+
+    def lesson_and_puzzle():
+        act(page, 'lesson', '#result [data-for="blue"]')
+        expect(page.locator('[data-section="coral"] .puzzlebtn').first).to_be_visible(timeout=90000)
+        expect(page.locator('[data-section="coral"] [data-part="work"]')).to_contain_text('moved your knight to f6 (Nf6)')
+        shots_all(page, 'lesson')
+        page.locator('#s-page').evaluate('e => e.scrollTop = 99999')
+        shot(page, 'lesson-bottom')
+        act(page, 'answer', '#s-page')
+        expect(page.locator('#answer')).not_to_be_empty()
+        game_id, g = list(games(page).items())[0]
+        m = [x for x in g['review']['moments'] if x['side'] == 'b'][-1]
+        page.locator(f'[data-section="coral"] [data-act="puzzle"][data-ply="{m["ply"]}"]').click()
+        expect(page.locator('#s-page')).to_contain_text('Black to move')
+        assert 'a7a6' not in m['good']
+        tap(page, 'a7', 'a6', '#zboard')
+        expect(page.locator('#pmsg')).to_contain_text('Try again', timeout=40000)
+        act(page, 'hint', '#s-page')
+        shots_all(page, 'puzzle')
+        good = m['good'][0]
+        tap(page, good[:2], good[2:4], '#zboard')
+        expect(page.locator('#pmsg')).to_contain_text('★')
+        shot(page, 'puzzle-solved')
+        saved = state(page)['docs'][f"practice/{game_id}-{m['ply']}"]
+        assert saved['solvedAt'] and saved['tries'] == 2 and saved['hints'] == 1, saved
+        act(page, 'puzzleBack', '#s-page')
+        expect(page.locator('[data-section="coral"]')).to_contain_text('Solved')
+        act(page, 'lessons', '#s-page')
+        shots_all(page, 'lessons')
+
+    def record():
+        home(page)
+        expect(page.locator('#scoreBlue')).to_have_text('1')
+        shots_all(page, 'home-data')
+        for _ in range(3):
+            page.wait_for_timeout(6100)
+            assert not re.search('Longest|Fastest', page.inner_text('#fact')), 'nothing to compare after one game'
+        act(page, 'games', '#s-home')
+        expect(page.locator('.gamerow')).to_have_count(1)
+        expect(page.locator('.gamerow')).to_contain_text('Blue won by checkmate')
+        shots_all(page, 'games')
+        page.click('.gamerow')
+        expect(page.locator('#evalbar')).to_be_visible()
+        act(page, 'first', '#s-page')
+        act(page, 'next', '#s-page')
+        expect(page.locator('#rsay')).to_contain_text('Pawn to e4')
+        page.locator('.marks button').first.click()
+        shots_all(page, 'review')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        expect(page.locator('#rboard .co').first).to_be_hidden()
+        expect(page.locator('#rboard .edge.files')).to_be_visible()
+        page.set_viewport_size({'width': 820, 'height': 1180})
+        expect(page.locator('#rboard .co').first).to_be_visible()
+        page.fill('#note', 'Watch f7 <b>x</b>')
+        page.wait_for_timeout(2500)
+        home(page)
+        act(page, 'games', '#s-home')
+        page.click('.gamerow')
+        expect(page.locator('#note')).to_have_value('Watch f7 <b>x</b>')
+        until(page, 'server copy', lambda: any(d['result'] == 'blue' and d['review'] and d['note'] for d in family.games().values()))
+
+    def hand_written_notes():
+        game_id = list(family.games())[0]
+        mock.rpc('chess_write', {'p_code': family.code, 'p_path': 'games/' + game_id, 'p_op': 'update', 'p_if_rev': None,
+                                   'p_data': {'lesson': {'plies': 7, 'notes': {'headline': 'Written by hand', 'coral': {'work': 'Guard the f7 square.'}}}}})
+        mock.changed(family.topic)
+        page.wait_for_timeout(600)
+        act(page, 'lesson', '#s-page')
+        expect(page.locator('#s-page')).to_contain_text('Written by hand')
+        expect(page.locator('[data-section="coral"] [data-part="work"]')).to_have_text('Guard the f7 square.')
+
+    def continue_after_reload():
+        home(page)
+        new_game(page, white='blue', tc=5)
+        moves(page, 'd2d4', 'd7d5', 'c2c4', 'e7e6')
+        page.wait_for_timeout(2200)
+        home(page)
+        expect(page.locator('#bPlay')).to_have_text('Continue game')
+        act(page, 'play', '#s-home')
+        assert piece(page, 'c4') == 'P'
+        expect(page.locator('[data-act="pause"]')).to_have_text('Resume')
+        tap(page, 'b1', 'c3')
+        assert piece(page, 'b1') == 'N', 'no moving while paused'
+        act(page, 'pause', '#s-play')
+        tap(page, 'b1', 'c3')
+        assert piece(page, 'c3') == 'N'
+        act(page, 'undo', '#s-play')
+        assert piece(page, 'b1') == 'N' and not piece(page, 'c3')
+
+    def resign_draw_delete():
+        other, second, _ = new_page(browser, mock, 'table2', local=joined(mock, family, 'both'))
+        resign(page, 'coral')
+        expect(page.locator('#result h2').first).to_have_text('Blue wins by resignation!')
+        act(page, 'rematch', '#result [data-for="blue"]')
+        assert piece(page, 'e2') == 'P'
+        moves(page, 'e2e4', 'e7e5')
+        act(page, 'menu', '#s-play')
+        page.click('#sheet [data-do="draw"]')
+        page.click('#sheet [data-do="draw"]')
+        expect(page.locator('#result h2').first).to_contain_text('draw by agreement')
+        page.wait_for_timeout(2700)
+        shot(page, 'result-draw')
+        act(page, 'home', '#result [data-for="blue"]')
+        expect(page.locator('#draws')).to_have_text('1 draw')
+        expect(page.locator('#scoreBlue')).to_have_text('2')
+        act(second, 'games', '#s-home')
+        expect(second.locator('.gamerow')).to_have_count(3)
+        act(page, 'games', '#s-home')
+        page.click('[data-filter="draw"]')
+        expect(page.locator('.gamerow')).to_have_count(1)
+        page.click('.gamerow')
+        d = page.locator('[data-do="delete"]')
+        d.click()
+        d.click()
+        page.click('[data-filter="all"]')
+        expect(page.locator('.gamerow')).to_have_count(2)
+        expect(second.locator('.gamerow')).to_have_count(2)
+        assert len(family.games()) == 2
+        other.close()
+
+    def coral_white_and_promotion():
+        home(page)
+        new_game(page, white='coral', tc=0)
+        e2 = page.locator(f'#boardbox .sq[data-sq="{sq("e2")}"]').bounding_box()
+        e7 = page.locator(f'#boardbox .sq[data-sq="{sq("e7")}"]').bounding_box()
+        assert e2['y'] < e7['y'], "coral's white pawns are at the top"
+        assert 'turn' in page.get_attribute('#p-top', 'class')
+        moves(page, 'a2a4', 'b7b5', 'a4b5', 'a7a6', 'b5a6', 'c8b7', 'a6b7', 'b8c6')
+        shots_all(page, 'play-captures')
+        tap(page, 'b7', 'a8')
+        expect(page.locator('#sheet')).to_contain_text('Choose a piece')
+        assert 'rot' in page.get_attribute('#sheet', 'class')
+        shot(page, 'promotion')
+        page.click('#sheet [data-uci="b7a8q"]')
+        assert piece(page, 'a8') == 'Q'
+
+    def engine_missing():
+        other, p, _ = new_page(browser, mock, 'noengine', local=joined(mock, mock.family(), 'both'))
+        other.route('**/stockfish.js', lambda r: r.fulfill(content_type='application/javascript', body='throw new Error("no engine")'))
+        before = len(errors)
+        new_game(p, white='blue', tc=0)
+        moves(p, 'f2f3', 'e7e5', 'g2g4', 'd8h4')
+        act(p, 'lesson', '#result [data-for="blue"]')
+        expect(p.locator('#s-page')).to_contain_text("The move checker didn't start on this device", timeout=40000)
+        expect(p.locator('[data-act="retryAnalysis"]')).to_be_visible()
+        del errors[before:]   # the deliberately broken worker reports itself
+        other.close()
+
+    check('table: empty home and new game sheet', home_and_sheet)
+    check('table: blunder, drag to mate, result', play_to_mate)
+    check('table: lesson, puzzle wrong then right', lesson_and_puzzle)
+    check('table: record, review, note, reload', record)
+    check('table: hand written lesson notes win', hand_written_notes)
+    check('table: continue after reload, pause, undo', continue_after_reload)
+    check('table: resign, rematch, draw, delete reaches the other device', resign_draw_delete)
+    check('table: coral as White, captures, promotion', coral_white_and_promotion)
+    check('table: engine fails with a message and Try again', engine_missing)
+    ctx.close()
+
+
+# ---------------------------------------------------------------- two devices
+def apart(browser):
+    mock = server.Server()
+    family = mock.family()
+    actx, a, asw = new_page(browser, mock, 'blue', size=(390, 844), local=joined(mock, family, 'blue'))
+    bctx, b, bsw = new_page(browser, mock, 'coral', local=joined(mock, family, 'coral'))
+
+    def doc():
+        return max(family.games().values(), key=lambda d: d['startedAt'])
+
+    def both(square, value):
+        for p in (a, b):
+            expect(p.locator(f'#boardbox .pc[data-sq="{square}"]:not(.pop)')).to_have_attribute('data-piece', value)
+
+    def start(white='blue', tc=None):
+        home(a)
+        open_sheet(a)
+        expect(a.locator('#sheet [data-value="apart"]')).to_have_attribute('aria-pressed', 'true')
+        pick(a, 'white', white)
+        if tc is not None:
+            pick(a, 'min', tc)
+        act(a, 'start', '#sheet')
+
+    def start_and_join():
+        home(b)
+        start()
+        expect(b.locator('#banner')).to_contain_text('Blue started a game with you')
+        shot(b, 'apart-banner')
+        act(b, 'join', '#banner')
+        expect(b.locator('#s-play')).to_be_visible()
+        until(b, 'join recorded', lambda: 'coral' in doc()['seen'])
+        y = lambda p, name: p.locator(f'#boardbox .sq[data-sq="{sq(name)}"]').bounding_box()['y']
+        assert y(a, 'e2') > y(a, 'e7') and y(b, 'e7') > y(b, 'e2'), 'own pieces at the bottom'
+        assert a.locator('.pc.turned, .panel.rot').count() == 0 and b.locator('.pc.turned, .panel.rot').count() == 0
+
+    def wrong_side():
+        tap(b, 'e7', 'e5')
+        expect(b.locator('#toast')).to_have_text('Waiting for Blue')
+        assert piece(b, 'e7') == 'p' and doc()['moves'] == []
+
+    def alternate():
+        moves(a, 'e2e4')
+        both('e4', 'P')
+        expect(b).to_have_title('Your move')
+        moves(b, 'e7e5')
+        both('e5', 'p')
+        expect(a).to_have_title('Your move')
+        assert doc()['moves'] == ['e2e4', 'e7e5']
+        assert asw['joins'] and bsw['joins'], 'channel joined'
+
+    def phrases():
+        a.click('[data-text="Nice move"]')
+        expect(b.locator('.bubble')).to_have_text('Nice move')
+        shot(a, 'apart-play')
+        shot(b, 'apart-play')
+
+    def take_back():
+        act(b, 'askUndo', '#s-play')
+        expect(a.locator('.ask')).to_contain_text('Coral wants to take back a move')
+        shot(a, 'apart-ask')
+        q, yes, no = (a.locator(f'.ask {x}').bounding_box() for x in ('span', '[data-act="allow"]', '[data-act="refuse"]'))
+        assert yes['y'] >= q['y'] + q['height'] and yes['y'] == no['y'] and abs(yes['width'] - no['width']) < 2, (q, yes, no)
+        act(a, 'refuse', '#s-play')
+        expect(b.locator('#toast')).to_have_text('Not this time')
+        assert doc()['moves'] == ['e2e4', 'e7e5']
+        act(b, 'askUndo', '#s-play')
+        act(a, 'allow', '#s-play')
+        both('e7', 'p')
+        assert doc()['moves'] == ['e2e4'] and doc()['undoAsk'] is None
+        moves(b, 'e7e5')
+        both('e5', 'p')
+
+    def draw_offer():
+        act(a, 'menu', '#s-play')
+        act(a, 'offerDraw', '#sheet')
+        expect(b.locator('.ask')).to_contain_text('Blue offers a draw')
+        act(b, 'declineDraw', '#s-play')
+        expect(a.locator('#toast')).to_have_text('Draw declined')
+        assert doc()['result'] is None
+
+    def polling_only():
+        for s in (asw, bsw):
+            s['nosocket'] = True
+        mock.cut(asw), mock.cut(bsw)
+        asw['down'] = bsw['down'] = False
+        joins = asw['joins'] + bsw['joins']
+        moves(a, 'g1f3')
+        both('f3', 'N')
+        moves(b, 'b8c6')
+        both('c6', 'n')
+        assert asw['joins'] + bsw['joins'] == joins, 'no channel'
+        for s in (asw, bsw):
+            s['nosocket'] = False
+
+    def server_down():
+        mock.cut(asw)
+        moves(a, 'd1e2')
+        expect(a.locator('#net')).to_have_text('Not sent yet, trying again')
+        b.wait_for_timeout(800)
+        assert len(doc()['moves']) == 4
+        shot(a, 'apart-offline')
+        asw['down'] = False
+        both('e2', 'Q')
+        assert doc()['moves'] == ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'd1e2'], doc()['moves']
+        expect(a.locator('#net')).to_have_text('Move sent')
+
+    def reload():
+        moves(b, 'g8f6')
+        both('f6', 'n')
+        b.reload()
+        expect(b.locator('#s-home')).to_be_visible()
+        expect(b.locator('#bPlay')).to_have_text('Waiting for Blue')
+        moves(a, 'd2d3')
+        expect(b.locator('#bPlay')).to_have_text('Your move')
+        shot(b, 'apart-home')
+        act(b, 'play', '#s-home')
+        both('d3', 'P')
+
+    def resign_offline_finished():
+        # blue resigns with no connection while coral is about to mate: the checkmate must stand
+        home(b)
+        start('blue')
+        act(b, 'join', '#banner')
+        moves(a, 'f2f3')
+        both('f3', 'P')
+        moves(b, 'e7e5')
+        both('e5', 'p')
+        moves(a, 'g2g4')
+        both('g4', 'P')
+        mock.cut(asw)
+        resign(a, 'blue')
+        expect(a.locator('#result h2')).to_have_text('Coral wins by resignation!')
+        moves(b, 'd8h4')
+        expect(b.locator('#result h2')).to_have_text('Coral wins by checkmate!')
+        until(b, 'mate saved', lambda: doc()['result'] == 'coral')
+        asw['down'] = False
+        expect(a.locator('#result h2')).to_have_text('Coral wins by checkmate!', timeout=40000)
+        a.wait_for_timeout(1500)
+        assert doc()['how'] == 'checkmate' and len(doc()['moves']) == 4, doc()
+
+    def resign_offline_other_winner():
+        # both finish it differently: whoever reaches the server first is kept
+        home(b)
+        start('blue')
+        act(b, 'join', '#banner')
+        moves(a, 'e2e4')
+        both('e4', 'P')
+        mock.cut(asw)
+        resign(a, 'blue')
+        resign(b, 'coral')
+        until(b, 'coral resigned', lambda: doc()['result'] == 'blue')
+        asw['down'] = False
+        expect(a.locator('#result h2')).to_have_text('Blue wins by resignation!', timeout=40000)
+        a.wait_for_timeout(1500)
+        assert doc()['result'] == 'blue'
+
+    def mate_and_lesson():
+        home(b)
+        start('blue')
+        act(b, 'join', '#banner')
+        for i, m in enumerate(['e2e4', 'e7e5', 'd1h5', 'b8c6', 'f1c4', 'g8f6', 'h5f7']):
+            moves(b if i % 2 else a, m)
+            (b if i % 2 == 0 else a).wait_for_function(f"(() => {{ const d = JSON.parse(localStorage.getItem('duelchess1')).docs; return Object.entries(d).some(([k, g]) => k.startsWith('games/') && g.moves.length === {i + 1} && g.moves[{i}] === '{m}'); }})()")
+        for p in (a, b):
+            expect(p.locator('#result h2')).to_have_text('Blue wins by checkmate!')
+            expect(p.locator('#result .rhalf')).to_have_count(1)
+            assert p.locator('#result .rot').count() == 0
+        a.wait_for_timeout(2700)
+        shot(a, 'apart-result')
+        act(b, 'lesson', '#result')
+        act(a, 'lesson', '#result')
+        for p in (b, a):
+            expect(p.locator('[data-section="coral"] .puzzlebtn').first).to_be_visible(timeout=90000)
+        home(a)
+        act(a, 'games', '#s-home')
+        expect(a.locator('.gamerow').first).to_contain_text('Apart')
+
+    def draw_accept():
+        home(b)
+        start('blue')
+        act(b, 'join', '#banner')
+        moves(a, 'e2e4')
+        both('e4', 'P')
+        act(a, 'menu', '#s-play')
+        act(a, 'offerDraw', '#sheet')
+        act(b, 'acceptDraw', '#s-play')
+        for p in (a, b):
+            expect(p.locator('#result h2')).to_contain_text('draw by agreement')
+        until(b, 'draw saved', lambda: doc()['result'] == 'draw')
+
+    def convert_and_clock():
+        home(a)
+        new_game(a, 'table', white='blue', tc=0)
+        moves(a, 'c2c4')
+        act(a, 'menu', '#s-play')
+        act(a, 'toApart', '#sheet')
+        expect(a.locator('#net')).to_be_visible()
+        home(b)
+        act(b, 'join', '#banner')
+        moves(b, 'e7e5')
+        both('e5', 'p')
+        act(b, 'menu', '#s-play')
+        act(b, 'toTable', '#sheet')
+        expect(b.locator('#p-top')).to_have_class(re.compile('rot'))
+        home(b)
+        start('blue', tc=5)
+        act(b, 'join', '#banner')
+        moves(a, 'e2e4')
+        both('e4', 'P')
+        b.wait_for_timeout(2500)
+        assert b.inner_text('[data-clock="coral"]') in ('4:57', '4:58'), b.inner_text('[data-clock="coral"]')
+        assert a.inner_text('[data-clock="blue"]') == '5:00'
+        shot(a, 'apart-clock')
+        a.set_viewport_size({'width': 844, 'height': 390})
+        a.wait_for_timeout(300)
+        shot(a, 'apart-landscape')
+        a.set_viewport_size({'width': 390, 'height': 844})
+
+    for name, fn in [('apart: start and join', start_and_join), ('apart: wrong side blocked', wrong_side), ('apart: moves both ways, channel joined', alternate),
+                     ('apart: phrases', phrases), ('apart: take back refused and allowed', take_back), ('apart: draw offer declined', draw_offer),
+                     ('apart: channel dead, polling only', polling_only), ('apart: server down during a move, then back', server_down),
+                     ('apart: reload mid-game', reload), ('apart: offline resign cannot overwrite a checkmate', resign_offline_finished),
+                     ('apart: two different endings, first one stands', resign_offline_other_winner), ('apart: mate, shared lesson', mate_and_lesson),
+                     ('apart: draw accepted', draw_accept), ('apart: convert modes and clock', convert_and_clock)]:
+        check(name, fn)
+    errors[:] = [e for e in errors if 'ERR_INTERNET_DISCONNECTED' not in e and 'WebSocket' not in e]
+    actx.close()
+    bctx.close()
+
+
+# ---------------------------------------------------------------- service worker
+def offline(browser):
+    def cached_and_updated():
+        folder = Path(tempfile.mkdtemp()) / 'chess'
+        for f in PUBLISH:
+            (folder / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / f, folder / f)
+        site = server.start(folder)
+        url = f'http://127.0.0.1:{site.server_address[1]}/'
+        mock = server.Server()
+        family = mock.family()
+        ctx, page, switches = new_page(browser, mock, 'sw', size=(390, 844), local=joined(mock, family, 'both'), url=url, sw=True)
+        page.evaluate('navigator.serviceWorker.ready')
+        page.wait_for_function('!!navigator.serviceWorker.controller')
+        # an update reaches the next open
+        index = folder / 'index.html'
+        index.write_text(index.read_text().replace('<title>Duel Chess</title>', '<title>Duel Chess</title><meta name="build" content="two">'))
+        page.reload()
+        assert page.locator('meta[name=build]').count() == 1, 'new version on next open'
+        # now with no network at all
+        site.shutdown()
+        site.server_close()
+        mock.cut(switches)
+        ctx.set_offline(True)
+        page.reload()
+        expect(page.locator('#s-home')).to_be_visible()
+        assert page.locator('meta[name=build]').count() == 1
+        page.locator('#bPlay').click()
+        pick(page, 'where', 'table')
+        pick(page, 'white', 'blue')
+        pick(page, 'min', 0)
+        act(page, 'start', '#sheet')
+        moves(page, 'f2f3', 'e7e5', 'g2g4', 'd8h4')
+        expect(page.locator('#result h2').first).to_have_text('Coral wins by checkmate!')
+        act(page, 'lesson', '#result [data-for="blue"]')
+        expect(page.locator('[data-section="blue"] [data-part="work"]')).to_be_visible(timeout=90000)
+        assert page.evaluate('document.fonts.check(\'20px "Lilita One"\')')
+        manifest = json.loads((ROOT / 'manifest.webmanifest').read_text())
+        assert 'start_url' not in manifest
+        ctx.close()
+
+    check('offline: reload and play from the service worker, updates arrive', cached_and_updated)
+    errors[:] = [e for e in errors if not (e.startswith('sw:') and ('ERR_' in e or 'WebSocket' in e))]
+
+
+# ---------------------------------------------------------------- two real games, two lessons
+def lessons(browser):
+    mock = server.Server()
+    family = mock.family()
+    ctx, page, _ = new_page(browser, mock, 'lessons', local=joined(mock, family, 'both'))
+
+    def read(title, played, end):
+        home(page)
+        new_game(page, white='blue', tc=0)
+        moves(page, *played.split())
+        if end:
+            resign(page, end)
+        act(page, 'lesson', '#result [data-for="blue"]')
+        expect(page.locator('[data-section="blue"] [data-part="work"]')).to_be_visible(timeout=120000)
+        act(page, 'answer', '#s-page')
+        text = page.locator('#s-page .wrap').inner_text()
+        text = re.sub(r'\n+', '\n', re.sub(r'Puzzle \d: move \d+\n+(Try it|★ Solved)', '', text))
+        print(f'\n===== {title} =====\n{text}\n', flush=True)
+        return {p: (page.inner_text(f'[data-section="{p}"] [data-part="well"]'), page.inner_text(f'[data-section="{p}"] [data-part="work"]')) for p in ('coral', 'blue')}
+
+    def two():
+        one = read('GAME 1', 'e2e4 e7e5 d1h5 b8c6 f1c4 g8f6 h5f7', None)
+        two_ = read('GAME 2', 'e2e4 d7d5 e4d5 d8d5 b1c3 d5d8 d2d4 b8c6 g1f3 c8g4 d4d5 c6e5 f3e5 g4d1 f1b5 c7c6 d5c6', 'coral')
+        for p in ('coral', 'blue'):
+            assert one[p][0] != two_[p][0] and one[p][1] != two_[p][1], p
+
+    check('lessons: two real games read differently', two)
+    ctx.close()
+
+
+# ---------------------------------------------------------------- what gets published
+def public(browser):
+    def words():
+        banned = re.compile(r'\b(' + '|'.join(['jay' + 'den', 'd' + 'ad', 's' + 'on', 'fat' + 'her']) + r')\b', re.I)
+        code = re.compile(r'\b[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}\b')
+        files = [ROOT / f for f in PUBLISH] + sorted((ROOT / 'tests').glob('*.*'))
+        third = {'stockfish.js', 'stockfish-GPLv3.txt'}
+        bad = []
+        for f in files:
+            assert f.exists(), f
+            if f.suffix in ('.png', '.woff2', '.pyc') or f.name in third:
+                continue
+            for n, line in enumerate(f.read_text().splitlines(), 1):
+                hit = banned.search(line) or next((m for m in code.finditer(line) if m.group() != 'XXXX-XXXX-XXXX'), None)
+                if hit:
+                    bad.append(f'{f.relative_to(ROOT)}:{n} {hit.group()}')
+        assert not bad, bad
+        everything = ''.join((ROOT / f).read_text() for f in PUBLISH if f.endswith(('.html', '.js', '.json', '.webmanifest')) and f != 'stockfish.js')
+        for word in ['window.claude', 'claude-share', 'claude:search', 'ajchess', 'fonts.googleapis', 'cdn.']:
+            assert word not in everything, word
+        listed = set(re.findall(r"'\./([^']+)'", (ROOT / 'sw.js').read_text()))
+        need = {f for f in PUBLISH if not f.endswith(('.md', '.txt')) and f != 'sw.js'}
+        assert need <= listed, need - listed
+
+    check('public: no names, relations or codes; nothing left from the old host', words)
+
+
+which = sys.argv[1] if len(sys.argv) > 1 else 'all'
+with sync_playwright() as p:
+    browser = p.chromium.launch()
+    for name, suite in [('public', public), ('gate', gate), ('table', table), ('apart', apart), ('offline', offline), ('lessons', lessons)]:
+        if which in (name, 'all'):
+            suite(browser)
+    browser.close()
+srv.shutdown()
+if outside:
+    failed.append('requests to other hosts: ' + ', '.join(sorted(set(outside))[:5]))
+print(f'\n{len(passed)} passed, {len(failed)} failed: {failed}')
+print(f'console errors: {len(errors)}')
+for e in errors[:20]:
+    print('  ', e[:300])
+sys.exit(1 if failed or errors else 0)
