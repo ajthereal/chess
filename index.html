@@ -375,7 +375,7 @@ const allGames = () => store.list('games').filter(validGame).sort((a, b) => b.st
 const finished = () => allGames().filter(g => g.result);
 const practice = () => store.list('practice');
 
-const DEFAULTS = { v: 1, mode: 'table', tc: { min: 10, inc: 0, extra: 0 }, apartTc: { min: 0, inc: 0, extra: 0 }, flip: true, sound: true, skin: 'classic',
+const DEFAULTS = { v: 1, mode: 'table', tc: { min: 10, inc: 0, extra: 0 }, apartTc: { min: 0, inc: 0, extra: 0 }, flip: true, sound: true, skin: 'classic', wizardIcons: true, wizardCinema: true,
   botWho: null, botColour: 'white', botLevel: { blue: 'beginner', coral: 'beginner' } };
 const settings = () => Object.assign({}, DEFAULTS, store.get('settings/main'));
 const saveSettings = patch => store.set('settings/main', Object.assign(settings(), patch, { updatedAt: Date.now() }), { delay: 1500 });
@@ -445,7 +445,7 @@ function unlockAudio() {
 }
 function sound(kind, delay) {
   if (!audio || !settings().sound) return;
-  if (kind === 'thunder' || kind === 'shatter') { try { (kind === 'thunder' ? thunder : shatter)(audio.currentTime + (delay || 0)); } catch (e) { console.warn(e); } return; }
+  if (kind === 'thunder' || kind === 'shatter' || kind === 'boom') { try { ({ thunder, shatter, boom })[kind](audio.currentTime + (delay || 0)); } catch (e) { console.warn(e); } return; }
   const notes = { move: [[320, 0, .07]], capture: [[220, 0, .08], [150, .05, .1]], check: [[620, 0, .1], [830, .1, .14]], win: [[523, 0, .14], [659, .13, .14], [784, .26, .14], [1047, .39, .35]] }[kind] || [];
   for (const [freq, at, length] of notes) {
     const osc = audio.createOscillator(), gain = audio.createGain(), t = audio.currentTime + at + (delay || 0);
@@ -496,12 +496,42 @@ function shatter(t) {
   osc.connect(gain).connect(audio.destination);
   osc.start(t); osc.stop(t + .4);
 }
-/* the sound of a move; the Wizard board has its own for captures and checks */
+/* a deep thump with a long rumble, for a filmed capture on the Wizard board */
+function boom(t) {
+  const osc = audio.createOscillator(), gain = audio.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(120, t);
+  osc.frequency.exponentialRampToValueAtTime(34, t + .9);
+  gain.gain.setValueAtTime(.0001, t);
+  gain.gain.exponentialRampToValueAtTime(.7, t + .02);
+  gain.gain.exponentialRampToValueAtTime(.001, t + 1.1);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(t); osc.stop(t + 1.15);
+  const rumble = noise(1.2, 'lowpass', 260, t);
+  rumble.filter.frequency.exponentialRampToValueAtTime(60, t + 1.15);
+  rumble.gain.setValueAtTime(.0001, t);
+  rumble.gain.linearRampToValueAtTime(.6, t + .04);
+  rumble.gain.exponentialRampToValueAtTime(.001, t + 1.2);
+}
+/* whether the Wizard board films captures and checkmates on this device */
+const wizardCinema = () => settings().wizardCinema !== false && !matchMedia('(prefers-reduced-motion:reduce)').matches;
+/* the sound of a move; on the Wizard board a capture sounds when the blow lands (the board calls wizardImpact) */
 function moveSound(g, h) {
   if (g.skin !== 'wizard') { sound(h.check ? 'check' : h.cap ? 'capture' : 'move'); return; }
+  const wizard = WizardBoard && playBoard instanceof WizardBoard;
+  if (h.cap && wizard) return;
   if (h.cap) sound('shatter', .7);
-  if (h.check) sound('thunder', h.cap ? .75 : 0);
+  /* a filmed checkmate has its own thunder when the lightning strikes */
+  if (h.check && !(h.mate && wizard && wizardCinema())) sound('thunder', h.cap ? .75 : 0);
   if (!h.cap && !h.check) sound('move', .42);
+}
+function wizardImpact(e) {
+  if (e.kind === 'capture') {
+    if (e.cinema) sound('boom');
+    sound('shatter');
+    if (e.check && !(e.mate && e.cinema)) sound('thunder', .05);
+  } else if (e.kind === 'bolt') sound('thunder');
+  else if (e.kind === 'fall') sound('boom');
 }
 let wakeLock = null;
 async function keepAwake() {
@@ -1014,16 +1044,24 @@ function gameEnded(g) {
   if (store.local('current') === g.id) store.setLocal('current', null);
   if (botOf(g)) stopBot();      /* frees its engine before the lesson check starts its own */
   seenState = snapshotOf(g);
-  sound('win');
-  showResult(g);
-  if (g.skin === 'wizard' && g.result === 'coral' && !store.local('wizardNoteShown') && (g.mode === 'table' || (g.mode === 'apart' && me() === 'coral'))) {
-    setTimeout(() => {
-      if (store.local('wizardNoteShown')) return;
-      store.setLocal('wizardNoteShown', true);
-      showNote(noteOf(), g.mode === 'table');
-    }, 2500);
-  }
   setTimeout(() => startAnalysis(g.id, true), 3000);
+  /* the Wizard board may still be filming the last move (the king falling): the result waits for it, a few seconds at most */
+  const show = () => {
+    sound('win');
+    showResult(g);
+    if (g.skin === 'wizard' && g.result === 'coral' && !store.local('wizardNoteShown') && (g.mode === 'table' || (g.mode === 'apart' && me() === 'coral'))) {
+      setTimeout(() => {
+        if (store.local('wizardNoteShown')) return;
+        store.setLocal('wizardNoteShown', true);
+        showNote(noteOf(), g.mode === 'table');
+      }, 2500);
+    }
+  };
+  if (!boardBusy()) { show(); return; }
+  (async () => {
+    await boardSettled();
+    if (view.name === 'play' && playGame() && playGame().id === g.id) show();
+  })();
 }
 /* how many moves the game has after Undo, or -1 when Undo has nothing to take back */
 function undoTo(g) {
@@ -1092,8 +1130,9 @@ const botTurn = g => { const b = botOf(g); return b && !g.result && turnPlayer(g
 const botEngine = () => bot.engine || (bot.engine = new Coach.Engine('./stockfish.js', 15000));
 const pause = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
 /* wait while the board is still showing the last move (the Wizard board animates), at most a few seconds */
+const boardBusy = () => !!(playBoard && (playBoard.anim || playBoard.cine || playBoard.mateNext));
 async function boardSettled() {
-  for (let t = 0; t < 60 && playBoard && playBoard.anim; t++) await pause(100);
+  for (let t = 0; t < 70 && boardBusy(); t++) await pause(100);
 }
 function stopThinking() {
   bot.token++;
@@ -1280,7 +1319,7 @@ function dropBoard() {
 }
 /* the board for this game: classic, or the Wizard board when the game asks for it and this device can draw it */
 function boardFor(g) {
-  const handlers = { down: pressSquare, drop: (from, to) => { selected = from; return tryMove(from, to); } };
+  const handlers = { down: pressSquare, drop: (from, to) => { selected = from; return tryMove(from, to); }, impact: wizardImpact };
   if (g.skin === 'wizard' && !wizardOff) {
     if (WizardBoard && playBoard instanceof WizardBoard) return playBoard;
     if (!WizardBoard) {
@@ -1329,7 +1368,9 @@ function renderPlay(animate) {
     last: last ? [last.from, last.to] : null,
     sel: selected,
     targets: selected >= 0 ? C.legalMoves(state).filter(m => m.from === selected).map(m => m.to) : null,
-    check, animate
+    check, animate,
+    /* the Wizard board only: piece symbols, filmed captures, and the fallen king after checkmate */
+    mate: check >= 0 && !C.legalMoves(state).length, icons: settings().wizardIcons !== false, cinema: wizardCinema()
   });
   root.querySelector('.under').hidden = !apart;
   const panels = [[$('p-top'), top], [$('p-bot'), bottom]];
@@ -1484,6 +1525,8 @@ function openMenu() {
     ${over ? '' : ending}
     ${apart || vsBot ? '' : `<button data-act="flip">Turn pieces to face each player: ${s.flip ? 'on' : 'off'}</button>`}
     <button data-act="sound">Sound: ${s.sound ? 'on' : 'off'}</button>
+    ${g.skin === 'wizard' ? `<button data-act="wizardIcons">Piece symbols: ${s.wizardIcons !== false ? 'on' : 'off'}</button>
+    <button data-act="wizardCinema">Cinematic captures: ${s.wizardCinema !== false ? 'on' : 'off'}</button>` : ''}
     <button data-act="settings">Names, this device, family code</button>
     ${over || vsBot ? '' : apart ? '<button data-act="toTable">Continue here at one table</button>' : `<button data-act="toApart" ${dbState === 'on' ? '' : 'disabled'}>Continue apart</button>`}
     <button data-act="new">New game</button>
@@ -1541,7 +1584,9 @@ function openSettings() {
     <button data-act="names">Names</button>
     <button data-act="whoPlays">This device: ${isPlayer(device) ? NAMES[device] : device === 'both' ? 'shared' : 'not chosen'}. Change</button>
     ${familyCode ? '<button data-act="copyLink">Show and copy the family link</button>' : '<button data-act="addCode">Add a family code</button>'}
-    ${inGame ? '' : `<button data-act="soundSettings">Sound: ${settings().sound ? 'on' : 'off'}</button>`}
+    ${inGame ? '' : `<button data-act="soundSettings">Sound: ${settings().sound ? 'on' : 'off'}</button>
+    <button data-act="iconsSettings">Wizard board, piece symbols: ${settings().wizardIcons !== false ? 'on' : 'off'}</button>
+    <button data-act="cinemaSettings">Wizard board, cinematic captures: ${settings().wizardCinema !== false ? 'on' : 'off'}</button>`}
     <p class="small">Licences: the move checker is <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish.js</a> (<a href="./licenses/stockfish-GPLv3.txt" target="_blank" rel="noopener">GPL v3</a>). Fonts are under the <a href="./licenses/fonts-OFL.txt" target="_blank" rel="noopener">SIL Open Font Licence</a>. The Wizard board uses three.js (<a href="./licenses/three-MIT.txt" target="_blank" rel="noopener">MIT</a>).</p>
     <button class="yellow" data-act="close">${inGame ? 'Back to the game' : 'Done'}</button>`);
 }
@@ -2193,6 +2238,8 @@ const actions = {
   submitCode: () => submitCode($('code').value),
   local: () => { if (dbState !== 'off') playLocally(); enterHome(); },
   soundSettings: () => { saveSettings({ sound: !settings().sound }); openSettings(); },
+  iconsSettings: () => { saveSettings({ wizardIcons: settings().wizardIcons === false }); openSettings(); },
+  cinemaSettings: () => { saveSettings({ wizardCinema: settings().wizardCinema === false }); openSettings(); },
   hideHint: () => { store.setLocal('hintSeen', true); $('hint').hidden = true; },
   undo, pause: togglePause, menu: openMenu, botRetry,
   moves: b => {
@@ -2214,6 +2261,8 @@ const actions = {
   }),
   flip: () => { saveSettings({ flip: !settings().flip }); openMenu(); renderPlayKeepSheet(); },
   sound: () => { saveSettings({ sound: !settings().sound }); openMenu(); },
+  wizardIcons: () => { saveSettings({ wizardIcons: settings().wizardIcons === false }); openMenu(); renderPlayKeepSheet(); },
+  wizardCinema: () => { saveSettings({ wizardCinema: settings().wizardCinema === false }); openMenu(); renderPlayKeepSheet(); },
   toTable: () => convert(view.id, 'table'),
   toApart: () => convert(view.id, 'apart'),
   askUndo: () => { const g = playGame(); if (g && canAskUndo(g)) patchGame({ undoAsk: { by: me(), plies: g.moves.length } }); },

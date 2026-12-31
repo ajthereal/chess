@@ -788,6 +788,12 @@ def wmoves(page, *seq, wait=True):
             until(page, 'animation over', lambda: not page.evaluate('window.__wizardInfo && __wizardInfo().busy'), 30)
 
 
+def current_moves(page):
+    st = state(page)
+    g = st['docs'].get('games/' + str(st['local'].get('current'))) or st['local'].get('draft') or {}
+    return g.get('moves')
+
+
 def wizard_game(page, where='table', white='blue', who=None):
     if page.locator('#s-home:visible').count() == 0:
         home(page)
@@ -832,6 +838,7 @@ def wizard(browser):
         assert page.evaluate('__wizardInfo().pieces') == 32
         g = page.evaluate("JSON.parse(localStorage.getItem('duelchess1')).local.draft")
         assert g['skin'] == 'wizard', g
+        assert page.evaluate('__wizardInfo().icons') == 32, 'piece symbols show by default'
         wtap(page, 'e2')
         page.wait_for_timeout(300)
         shot(page, 'wizard-select')
@@ -841,14 +848,22 @@ def wizard(browser):
         assert len(errors) == before, errors[before:]
 
     def capture():
+        # with cinematic captures off, the capture plays where it stands, with no camera move
+        act(page, 'menu', '#s-play')
+        expect(page.locator('#sheet [data-act="wizardCinema"]')).to_have_text('Cinematic captures: on')
+        act(page, 'wizardCinema', '#sheet')
+        expect(page.locator('#sheet [data-act="wizardCinema"]')).to_have_text('Cinematic captures: off')
+        act(page, 'close', '#sheet')
         page.evaluate('window.__wizardSlow = 6')
         wtap(page, 'e4')
         page.wait_for_timeout(80)
         wtap(page, 'd5')
         page.wait_for_timeout(200)
         assert page.evaluate('__wizardInfo().busy'), 'the capture animates'
+        assert page.evaluate('__wizardInfo().cinema') is None, 'no camera move with cinematic captures off'
         page.wait_for_timeout(5200)            # slowed down: the blow lands and the statue breaks
         report['fps while animating'] = page.evaluate('window.__wizardFps')
+        assert page.evaluate('__wizardInfo().cinema') is None
         shot(page, 'wizard-capture')
         page.evaluate('window.__wizardSlow = 1')
         until(page, 'capture over', lambda: not page.evaluate('__wizardInfo().busy'), 40)
@@ -903,6 +918,83 @@ def wizard(browser):
         open_sheet(page)
         expect(page.locator('#sheet [data-key="skin"][data-value="classic"]')).to_have_attribute('aria-pressed', 'true')
         act(page, 'close', '#sheet')
+
+    def symbols_toggle():
+        wizard_game(page)
+        assert page.evaluate('__wizardInfo().icons') == 32
+        act(page, 'menu', '#s-play')
+        expect(page.locator('#sheet [data-act="wizardIcons"]')).to_have_text('Piece symbols: on')
+        act(page, 'wizardIcons', '#sheet')
+        expect(page.locator('#sheet [data-act="wizardIcons"]')).to_have_text('Piece symbols: off')
+        until(page, 'symbols hidden', lambda: page.evaluate('__wizardInfo().icons') == 0)
+        shot(page, 'wizard-no-symbols')
+        act(page, 'wizardIcons', '#sheet')
+        until(page, 'symbols back', lambda: page.evaluate('__wizardInfo().icons') == 32)
+        # cinematic captures back on for the next tests (they were turned off above)
+        act(page, 'wizardCinema', '#sheet')
+        expect(page.locator('#sheet [data-act="wizardCinema"]')).to_have_text('Cinematic captures: on')
+        act(page, 'close', '#sheet')
+        # outside a game the same two switches are in the settings menu
+        home(page)
+        act(page, 'settings', '#s-home')
+        expect(page.locator('#sheet [data-act="iconsSettings"]')).to_have_text('Wizard board, piece symbols: on')
+        act(page, 'cinemaSettings', '#sheet')
+        expect(page.locator('#sheet [data-act="cinemaSettings"]')).to_have_text('Wizard board, cinematic captures: off')
+        act(page, 'cinemaSettings', '#sheet')
+        expect(page.locator('#sheet [data-act="cinemaSettings"]')).to_have_text('Wizard board, cinematic captures: on')
+        act(page, 'close', '#sheet')
+
+    def cinematic():
+        before = len(errors)
+        wizard_game(page)
+        wmoves(page, 'e2e4', 'd7d5')
+        page.evaluate('window.__wizardSlow = 6')
+        wtap(page, 'e4')
+        page.wait_for_timeout(80)
+        wtap(page, 'd5')
+        until(page, 'the camera flies down', lambda: (page.evaluate('__wizardInfo().cinema') or {}).get('w', 0) > .5, 30)
+        info = page.evaluate('__wizardInfo()')
+        assert info['cinema']['kind'] == 'capture' and info['busy'], info
+        # the game itself moves on at once: coral's turn, the move saved, while the 3D view still films
+        expect(page.locator('#p-top .badge')).to_have_text('Your move')
+        until(page, 'move saved', lambda: current_moves(page) == ['e2e4', 'd7d5', 'e4d5'])
+        shot(page, 'wizard-cinema')
+        # a tap anywhere skips to the end: play view back, nothing chosen, no move
+        box = page.locator('#boardbox canvas').bounding_box()
+        page.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] * .3)
+        until(page, 'skipped', lambda: page.evaluate('__wizardInfo().cinema') is None, 10)
+        page.evaluate('window.__wizardSlow = 1')
+        assert not page.evaluate('__wizardInfo().busy')
+        assert page.evaluate('__wizardInfo().pieces') == 31
+        page.wait_for_timeout(500)
+        assert page.evaluate('__wizardInfo().sel') == -1, 'the skipping tap chose nothing'
+        assert current_moves(page) == ['e2e4', 'd7d5', 'e4d5']
+        # a full one plays to the end and comes back to the play view
+        wmoves(page, 'd8d5')
+        assert page.evaluate('__wizardInfo().cinema') is None and page.evaluate('__wizardInfo().pieces') == 30
+        assert len(errors) == before, errors[before:]
+
+    def checkmate():
+        before = len(errors)
+        wizard_game(page, white='coral')   # blue mates: a coral win here would use up the New Year note
+        wmoves(page, 'f2f3', 'e7e5', 'g2g4')
+        wtap(page, 'd8')
+        page.wait_for_timeout(80)
+        wtap(page, 'h4')
+        seen = set()
+        for _ in range(300):
+            c = page.evaluate('__wizardInfo().cinema')
+            if c:
+                seen.add(c['kind'])
+            if not page.evaluate('__wizardInfo().busy'):
+                break
+            page.wait_for_timeout(100)
+        assert 'mate' in seen, seen
+        assert page.evaluate('__wizardInfo().fallen') == 1, 'the mated king lies on the board'
+        expect(page.locator('#result h2').first).to_have_text('Blue wins by checkmate!')
+        shot(page, 'wizard-mate')
+        act(page, 'home', '#result')
+        assert len(errors) == before, errors[before:]
 
     def note():
         wizard_game(page, white='coral')
@@ -986,6 +1078,9 @@ def wizard(browser):
     check('wizard: check brings lightning', check_and_thunder)
     check('wizard: a new position mid-animation snaps cleanly', interrupted)
     check('wizard: back to a classic game, 3D board freed', back_to_classic)
+    check('wizard: piece symbols and cinematic captures switch on and off', symbols_toggle)
+    check('wizard: a filmed capture, skipped by a tap', cinematic)
+    check('wizard: checkmate topples the king, then the result', checkmate)
     check('wizard: the New Year note after a coral win, once', note)
     check('wizard: note editor and preview', note_editor)
     check('wizard: apart, both devices show the 3D board', apart_both_devices)

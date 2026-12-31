@@ -9,6 +9,10 @@ const PX = 2048, PPU = PX / SIZE;                 /* board texture pixels per un
 const SWING = 420, IMPACT = 0.68, FINISH = 300;   /* capture: raise, slam, step in */
 const CRACK = 130, RUBBLE = 2100, DUST = 900, SHAKE = 250;
 const STEP1 = .2, STEP2 = .22, FLOOR = -THICK - STEP1 - STEP2;
+/* cinematic captures, in real milliseconds: the camera swoops down, holds the blow, then flies back */
+const CINE_IN = 450, CINE_HOLD = 950, CINE_OUT = 650, CINE_CRACK = 60;
+/* checkmate: the camera circles the king, lightning strikes, the king topples */
+const MATE_IN = 600, MATE_BOLT = 650, MATE_FALL = 850, MATE_DROP = 560, MATE_OUT = 2750;
 /* tests can slow the animations down to look at them: window.__wizardSlow = 10 */
 const slow = () => (typeof window.__wizardSlow === 'number' && window.__wizardSlow > 0 ? window.__wizardSlow : 1);
 /* with reduced motion (or window.__wizardStill in tests) the torches hold still and nothing is drawn between changes */
@@ -20,6 +24,39 @@ const easeOut = t => 1 - Math.pow(1 - t, 3);
 const clamp01 = t => Math.max(0, Math.min(1, t));
 const lerp = (a, b, t) => a + (b - a) * t;
 const angleLerp = (a, b, t) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * t; };
+const UP = new THREE.Vector3(0, 1, 0);
+/* time scale at the moment of a blow: x is the time from the weapon's contact, in the pieces' own milliseconds */
+function slowmo(x) {
+  const lo = -40, hi = CINE_CRACK + 40, edge = 25;
+  if (x < lo - edge || x > hi + edge) return 1;
+  return .3 + .7 * (x < lo ? (lo - x) / edge : x > hi ? (x - hi) / edge : 0);
+}
+function lerpPose(a, b, u) {
+  return {
+    pos: a.pos.clone().lerp(b.pos, u), look: a.look.clone().lerp(b.look, u), up: a.up.clone().lerp(b.up, u),
+    fov: lerp(a.fov, b.fov, u), near: lerp(a.near, b.near, u), scale: lerp(a.scale, b.scale, u), lx: lerp(a.lx, b.lx, u), ly: lerp(a.ly, b.ly, u), w: lerp(a.w, b.w, u)
+  };
+}
+/* the shortest distance between two segments */
+function segDist(p1, q1, p2, q2) {
+  const d1 = q1.clone().sub(p1), d2 = q2.clone().sub(p2), r = p1.clone().sub(p2);
+  const a = d1.dot(d1), e = d2.dot(d2), f = d2.dot(r);
+  let s, t;
+  if (a < 1e-9 && e < 1e-9) return r.length();
+  if (a < 1e-9) { s = 0; t = clamp01(f / e); }
+  else {
+    const c = d1.dot(r);
+    if (e < 1e-9) { t = 0; s = clamp01(-c / a); }
+    else {
+      const b = d1.dot(d2), den = a * e - b * b;
+      s = den > 1e-9 ? clamp01((b * f - c * e) / den) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) { t = 0; s = clamp01(-c / a); } else if (t > 1) { t = 1; s = clamp01((b - c) / a); }
+    }
+  }
+  return p1.clone().addScaledVector(d1, s).distanceTo(p2.clone().addScaledVector(d2, t));
+}
+const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const worldOf = v => new THREE.Vector3(v % 8 - 3.5, 0, Math.floor(v / 8) - 3.5);
 /* a small seeded random, so the stone looks the same every time */
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
@@ -107,6 +144,16 @@ function glowCanvas(kind) {
       x.fillStyle = g; x.beginPath(); x.arc(0, 0, sz, 0, Math.PI * 2); x.fill();
       x.restore();
     }
+  } else if (kind === 'torch') {
+    /* a small flame inside a warm halo, for the torches far off on the walls */
+    let g = x.createRadialGradient(32, 36, 0, 32, 36, 32);
+    g.addColorStop(0, 'rgba(255,170,70,.55)'); g.addColorStop(1, 'rgba(255,90,20,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+    x.save(); x.translate(32, 38); x.scale(1, 2);
+    g = x.createRadialGradient(0, 0, 0, 0, 0, 9);
+    g.addColorStop(0, 'rgba(255,250,220,1)'); g.addColorStop(.45, 'rgba(255,190,80,.95)'); g.addColorStop(1, 'rgba(255,90,10,0)');
+    x.fillStyle = g; x.beginPath(); x.arc(0, 0, 9, 0, Math.PI * 2); x.fill();
+    x.restore();
   } else if (kind === 'smoke') {
     const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
     g.addColorStop(0, 'rgba(255,255,255,.9)'); g.addColorStop(.5, 'rgba(255,255,255,.35)'); g.addColorStop(1, 'rgba(255,255,255,0)');
@@ -136,6 +183,83 @@ function crackCanvas() {
   }
   return c;
 }
+
+/* Piece symbols: one picture holds a round badge for every piece, white on the top row and black below,
+   each glyph drawn as a plain shape in a 100 by 100 box so it looks the same on every device. */
+const GLYPHS = 'KQRBNP';
+function glyph(x, type, ink, cut) {
+  const poly = pts => { x.beginPath(); x.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) x.lineTo(pts[i], pts[i + 1]); x.closePath(); x.fill(); };
+  const dot = (cx, cy, r) => { x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.fill(); };
+  const round = (x0, y0, x1, y1, r) => { x.beginPath(); x.roundRect(x0, y0, x1 - x0, y1 - y0, r); x.fill(); };
+  x.fillStyle = ink;
+  round(22, 78, 78, 90, 4);                                           /* every piece stands on a base */
+  if (type === 'P') {
+    poly([33, 79, 41, 56, 59, 56, 67, 79]);
+    round(35, 51, 65, 58, 3);
+    dot(50, 39, 14);
+  } else if (type === 'R') {
+    poly([31, 79, 34, 46, 66, 46, 69, 79]);
+    poly([26, 47, 26, 18, 37, 18, 37, 28, 45, 28, 45, 18, 55, 18, 55, 28, 63, 28, 63, 18, 74, 18, 74, 47]);
+  } else if (type === 'B') {
+    round(31, 66, 69, 74, 3);
+    x.beginPath(); x.moveTo(35, 67); x.bezierCurveTo(26, 46, 40, 28, 50, 17); x.bezierCurveTo(60, 28, 74, 46, 65, 67); x.closePath(); x.fill();
+    dot(50, 13, 6);
+    x.strokeStyle = cut; x.lineWidth = 6; x.lineCap = 'round';      /* the slit in the mitre */
+    x.beginPath(); x.moveTo(42, 50); x.lineTo(58, 33); x.stroke();
+  } else if (type === 'N') {
+    poly([28, 79, 33, 62, 45, 50, 32, 55, 22, 49, 22, 42, 37, 26, 43, 21, 45, 11, 52, 18, 60, 19, 71, 33, 76, 56, 72, 79]);
+    x.fillStyle = cut; dot(43, 31, 3.6);
+  } else if (type === 'Q') {
+    poly([30, 79, 33, 64, 67, 64, 70, 79]);
+    poly([29, 66, 16, 30, 33, 51, 33, 22, 44, 47, 50, 16, 56, 47, 67, 22, 67, 51, 84, 30, 71, 66]);
+    for (const [cx, cy] of [[16, 28], [33, 20], [50, 13], [67, 20], [84, 28]]) dot(cx, cy, 6);
+  } else {
+    poly([30, 79, 33, 68, 67, 68, 70, 79]);
+    x.beginPath(); x.moveTo(31, 70); x.bezierCurveTo(18, 56, 20, 38, 36, 40); x.bezierCurveTo(44, 41, 48, 46, 50, 50);
+    x.bezierCurveTo(52, 46, 56, 41, 64, 40); x.bezierCurveTo(80, 38, 82, 56, 69, 70); x.closePath(); x.fill();
+    round(45.5, 6, 54.5, 42, 2);                                      /* the cross */
+    round(36, 14, 64, 23, 2);
+  }
+}
+const CELL = 128;
+function badgeAtlas(teamW, teamB) {
+  const c = canvas(CELL * 6, CELL * 2), x = c.getContext('2d');
+  for (let row = 0; row < 2; row++) {
+    const white = row === 0, bg = white ? '#f6f1e7' : '#1d1d23', ink = white ? '#1c1a19' : '#f6f1e7';
+    for (let col = 0; col < 6; col++) {
+      const cx = col * CELL + CELL / 2, cy = row * CELL + CELL / 2, r = CELL / 2 - 5;
+      x.save();
+      /* a dark edge, a thick rim in the side's colour, then the face */
+      x.fillStyle = 'rgba(0,0,0,.85)'; x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.fill();
+      x.fillStyle = white ? teamW : teamB; x.beginPath(); x.arc(cx, cy, r - 3, 0, Math.PI * 2); x.fill();
+      x.fillStyle = bg; x.beginPath(); x.arc(cx, cy, r - 13, 0, Math.PI * 2); x.fill();
+      x.translate(cx - 36, cy - 37); x.scale(.72, .72);
+      glyph(x, GLYPHS[col], ink, bg);
+      x.restore();
+    }
+  }
+  return c;
+}
+const BADGE_VERT = `
+attribute vec3 iPos; attribute vec2 iCell; attribute float iTurn;
+uniform float uSize, uTurnMix;
+varying vec2 vUv;
+void main() {
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  float a = iTurn * uTurnMix, c = cos(a), s = sin(a);
+  vec2 p = vec2(position.x * c - position.y * s, position.x * s + position.y * c) * uSize;
+  vUv = (iCell + uv) / vec2(6.0, 2.0);
+  gl_Position = projectionMatrix * viewMatrix * vec4(iPos + right * p.x + up * p.y, 1.0);
+}`;
+const BADGE_FRAG = `
+uniform sampler2D map; uniform float uOpacity;
+varying vec2 vUv;
+void main() {
+  vec4 c = texture2D(map, vUv);
+  if (c.a < .03) discard;
+  gl_FragColor = vec4(c.rgb, c.a * uOpacity);
+}`;
 
 /* ---------- geometry helpers ---------- */
 function place(geo, o) {
@@ -185,7 +309,7 @@ function lathe(pairs, segments, phiStart, phiLength) {
 const foot = r => [[0, 0], [r, 0], [r, .07], [r * .96, .095], [r * .9, .11], [r * .9, .14], [r * .8, .17]];
 
 /* Piece bodies: front is +z. Tall statues, about four fifths of a square wide at the foot. */
-const HEIGHT = { P: .92, R: 1.02, N: 1.16, B: 1.24, Q: 1.36, K: 1.52 };
+const HEIGHT = { P: .74, R: 1.02, N: 1.16, B: 1.31, Q: 1.4, K: 1.62 };
 function bodyGeometry(type) {
   if (type === 'P') {
     /* a small soldier in a round helmet with a crest, shield on the arm */
@@ -194,7 +318,8 @@ function bodyGeometry(type) {
     const crest = place(new THREE.BoxGeometry(.05, .09, .24), { y: .9 });
     const shield = place(new THREE.CylinderGeometry(.17, .17, .045, 20), { x: -.26, y: .42, z: .05, rz: Math.PI / 2, ry: .3 });
     const boss = place(new THREE.SphereGeometry(.05, 12, 8), { x: -.29, y: .42, z: .06 });
-    return merge([{ geo: g }, { geo: crest }, { geo: shield }, { geo: boss }]);
+    /* the smallest and shortest statue on the board */
+    return merge([{ geo: g }, { geo: crest }, { geo: shield }, { geo: boss }]).scale(.86, .8, .86);
   }
   if (type === 'R') {
     /* a squat tower with five battlements */
@@ -227,7 +352,7 @@ function bodyGeometry(type) {
     /* a tall mitre split by a deep notch */
     const g = lathe([...foot(.37), [.23, .2], [.15, .44], [.13, .6], [.23, .64], [.23, .69], [.14, .72], [0, .72]]);
     const mitre = [];
-    for (let i = 0; i <= 14; i++) { const t = i / 14; mitre.push([.2 * Math.sin(Math.PI * (.08 + t * .92)) * (1 - t * .25) + .001, .71 + t * .5]); }
+    for (let i = 0; i <= 14; i++) { const t = i / 14; mitre.push([.21 * Math.sin(Math.PI * (.08 + t * .92)) * (1 - t * .2) + .001, .71 + t * .6]); }
     mitre[0][0] = .15;
     const parts = [{ geo: g }];
     for (const side of [-1, 1]) {
@@ -240,7 +365,8 @@ function bodyGeometry(type) {
       const cap = new THREE.ShapeGeometry(shape);
       cap.rotateY(side > 0 ? -Math.PI / 2 : Math.PI / 2);
       for (const geo of [half, cap]) {
-        geo.translate(0, -.71, 0); geo.rotateZ(-side * .2); geo.translate(side * .012, .71, 0);
+        /* the two halves stand apart: a dark slit runs right through the tall pointed mitre */
+        geo.translate(0, -.71, 0); geo.rotateZ(-side * .09); geo.translate(side * .045, .71, 0);
         parts.push({ geo });
       }
     }
@@ -248,21 +374,23 @@ function bodyGeometry(type) {
     return merge(parts);
   }
   if (type === 'Q') {
-    const g = lathe([...foot(.38), [.24, .2], [.16, .46], [.13, .72], [.23, .77], [.23, .81], [.14, .85], [.14, .92], [.25, 1.08], [.27, 1.12], [.2, 1.12], [.15, 1.08], [0, 1.08]]);
-    const parts = [{ geo: g }, { geo: place(new THREE.SphereGeometry(.095, 16, 12), { y: 1.2 }) }];
+    /* a wide open crown, a ring of spikes clearly wider than the king's head */
+    const g = lathe([...foot(.38), [.24, .2], [.16, .46], [.13, .72], [.23, .77], [.23, .81], [.14, .85], [.14, .92], [.3, 1.08], [.33, 1.12], [.25, 1.12], [.17, 1.08], [0, 1.08]]);
+    const parts = [{ geo: g }, { geo: place(new THREE.SphereGeometry(.1, 16, 12), { y: 1.2 }) }];
     for (let i = 0; i < 9; i++) {
       const a = i / 9 * Math.PI * 2, x = Math.sin(a), z = Math.cos(a);
-      parts.push({ geo: place(new THREE.ConeGeometry(.055, .22, 6), { x: x * .235, y: 1.2, z: z * .235, rx: z * .3, rz: -x * .3 }) });
-      parts.push({ geo: place(new THREE.SphereGeometry(.035, 8, 6), { x: x * .27, y: 1.31, z: z * .27 }) });
+      parts.push({ geo: place(new THREE.ConeGeometry(.065, .26, 6), { x: x * .3, y: 1.22, z: z * .3, rx: z * .42, rz: -x * .42 }) });
+      parts.push({ geo: place(new THREE.SphereGeometry(.042, 8, 6), { x: x * .36, y: 1.35, z: z * .36 }) });
     }
     return merge(parts);
   }
   /* king: a crowned figure with a tall cross on top, the cross seen from the front and from above */
-  const g = lathe([...foot(.39), [.25, .2], [.17, .46], [.14, .78], [.25, .83], [.25, .87], [.15, .91], [.15, .97], [.25, 1.12], [.25, 1.17], [.13, 1.2], [0, 1.2]]);
+  /* a narrow closed crown under a big cross, the tallest statue */
+  const g = lathe([...foot(.39), [.25, .2], [.17, .46], [.14, .78], [.25, .83], [.25, .87], [.15, .91], [.15, .97], [.21, 1.1], [.21, 1.17], [.12, 1.2], [0, 1.2]]);
   return merge([{ geo: g },
-    { geo: place(new THREE.BoxGeometry(.1, .34, .1), { y: 1.35 }) },
-    { geo: place(new THREE.BoxGeometry(.3, .09, .1), { y: 1.4 }) },
-    { geo: place(new THREE.BoxGeometry(.1, .09, .3), { y: 1.4 }) }]);
+    { geo: place(new THREE.BoxGeometry(.12, .44, .12), { y: 1.4 }) },
+    { geo: place(new THREE.BoxGeometry(.38, .11, .12), { y: 1.47 }) },
+    { geo: place(new THREE.BoxGeometry(.12, .11, .38), { y: 1.47 }) }]);
 }
 
 /* Weapons: the grip is at the origin, pointing up (+y). Vertex coloured, metal. */
@@ -301,7 +429,7 @@ function weaponGeometry(type) {
   return merge(parts);
 }
 /* where the hand is, on the piece's right (+x so it shows) */
-const HAND = { P: [.27, .44, .08], R: [.34, .5, .06], N: [.31, .5, .05], B: [.28, .56, .06], Q: [.29, .62, .06], K: [.31, .66, .06] };
+const HAND = { P: [.24, .35, .07], R: [.34, .5, .06], N: [.31, .5, .05], B: [.28, .56, .06], Q: [.29, .62, .06], K: [.31, .66, .06] };
 const REST = .22;
 /* the glowing ring in the side's colour around each foot: a thin bright band and a soft halo on the board */
 function ringGeometry() {
@@ -323,6 +451,14 @@ export class WizardBoard {
     this.shake = null;
     this.frames = [];
     this.tick = 0;
+    /* two clocks: ct runs with real time (the camera), vt can slow down at the moment of a blow (the pieces) */
+    this.ct = 0; this.vt = 0; this.timeScale = 1; this.lastReal = performance.now();
+    this.cine = null;              /* a camera sequence in progress */
+    this.cineW = 0;                /* how far the camera is from the play view, 0 to 1 */
+    this.mateNext = false;         /* a mate sequence follows the move being played */
+    this.fallen = null;            /* the mated king: {sq, dir, a}, a from standing 0 to fallen 1 */
+    this.dying = new Set();        /* captured statues still standing until the blow lands */
+    this.shotCount = 0;
     this.disposed = false;
     this.cache = { body: {}, weapon: {}, mat: {}, ring: {} };
     this.disposables = [];
@@ -360,7 +496,13 @@ export class WizardBoard {
       document.fonts.load('400 60px "Lilita One"').then(() => { if (!this.disposed) { this.paintKey = ''; this.paint(); this.wake(); } }, () => {});
     }
     window.__wizardSquareXY = sq => this.squareXY(sq);
-    window.__wizardInfo = () => ({ busy: !!(this.anim || this.fx.length), pieces: this.meshes.size, calls: this.renderer.info.render.calls, flash: !!this.flash });
+    window.__wizardInfo = () => ({
+      busy: !!(this.anim || this.fx.length || this.cine), pieces: this.meshes.size, calls: this.renderer.info.render.calls, flash: !!this.flash,
+      icons: this.badges.visible ? this.badges.geometry.instanceCount : 0,
+      cinema: this.cine ? { kind: this.cine.kind, shot: this.cine.name, t: Math.round(this.cineT()), w: +this.cineW.toFixed(2), cam: this.camera.position.toArray().map(v => +v.toFixed(2)) } : null,
+      fallen: this.fallen ? +this.fallen.a.toFixed(2) : null,
+      sel: typeof this.opts.sel === 'number' ? this.opts.sel : -1
+    });
   }
 
   /* ---------- the chamber ---------- */
@@ -403,27 +545,56 @@ export class WizardBoard {
     scene.add(floor);
     const wallTex = this.keep(texture(wallCanvas(), 1));
     wallTex.repeat.set(10, 5);
-    const hall = [];
+    /* a vast hall: four walls with tall arches open to the night, a ring of pillars, torches all around */
+    const hall = [], night = [], torches = [];
     hall.push({ geo: place(new THREE.BoxGeometry(60, 30, 1), { y: 14, z: -20 }) });
+    hall.push({ geo: place(new THREE.BoxGeometry(60, 30, 1), { y: 14, z: 20 }) });
     hall.push({ geo: place(new THREE.BoxGeometry(1, 30, 50), { x: -19, y: 14 }) });
     hall.push({ geo: place(new THREE.BoxGeometry(1, 30, 50), { x: 19, y: 14 }) });
+    const walls4 = [[0, -19.5, 0, 1], [0, 19.5, 0, -1], [-18.5, 0, 1, 0], [18.5, 0, -1, 0]];
+    for (const [ox, oz, nx, nz] of walls4) {
+      const ry = Math.atan2(nx, nz), tx = nz, tz = -nx;   /* along the wall, seen from inside */
+      const at = (u, y, d, geo, o) => place(geo, Object.assign({ x: ox + tx * u + nx * d, y, z: oz + tz * u + nz * d, ry }, o));
+      for (const u of [-16, -8, 0, 8, 16]) {
+        hall.push({ geo: at(u, FLOOR + 4.5, .5, new THREE.BoxGeometry(1.5, 9, 1.4)) });
+        hall.push({ geo: at(u, FLOOR + 9.25, .55, new THREE.BoxGeometry(2, .5, 1.7)) });
+        hall.push({ geo: at(u, FLOOR + .3, .6, new THREE.BoxGeometry(2, .6, 1.8)) });
+        torches.push([ox + tx * u + nx * 1.5, FLOOR + 6.2, oz + tz * u + nz * 1.5]);
+      }
+      for (const u of [-12, -4, 4, 12]) {
+        hall.push({ geo: at(u, FLOOR + 9, .5, new THREE.TorusGeometry(3.3, .6, 6, 18, Math.PI)) });
+        hall.push({ geo: at(u, FLOOR + 12.9, .55, new THREE.BoxGeometry(1, 1.3, 1.5)) });          /* keystone */
+        night.push({ geo: at(u, FLOOR + 4.5, .08, new THREE.PlaneGeometry(5.4, 9)) });
+        night.push({ geo: at(u, FLOOR + 9, .08, new THREE.CircleGeometry(2.7, 16, 0, Math.PI)) });
+      }
+      hall.push({ geo: at(0, FLOOR + 14.2, .45, new THREE.BoxGeometry(40, .7, .9)) });             /* a cornice */
+    }
     const pillar = (px, pz) => {
       hall.push({ geo: place(new THREE.CylinderGeometry(.85, .95, 24, 16), { x: px, y: FLOOR + 12, z: pz }) });
       hall.push({ geo: place(new THREE.BoxGeometry(2.3, .6, 2.3), { x: px, y: FLOOR + .3, z: pz }) });
+      hall.push({ geo: place(new THREE.CylinderGeometry(1.15, 1.15, .35, 16), { x: px, y: FLOOR + .78, z: pz }) });
+      hall.push({ geo: place(new THREE.BoxGeometry(2.2, .5, 2.2), { x: px, y: FLOOR + 10.5, z: pz }) });
+      /* a torch on the side facing the board */
+      const l = Math.hypot(px, pz);
+      torches.push([px - px / l * 1.15, FLOOR + 3.6, pz - pz / l * 1.15]);
     };
     const ring = [[-7.5, -7.5], [7.5, -7.5], [-7.5, 0], [7.5, 0], [-7.5, 7.5], [7.5, 7.5], [0, -7.5]];
     for (const [px, pz] of ring) pillar(px, pz);
-    for (const wx of [-12, -4, 4, 12]) {
-      /* arches along the back wall */
-      hall.push({ geo: place(new THREE.BoxGeometry(1.4, 9, 1.6), { x: wx - 4, y: FLOOR + 4.5, z: -19 }) });
-      hall.push({ geo: place(new THREE.TorusGeometry(3.3, .6, 6, 16, Math.PI), { x: wx, y: FLOOR + 9, z: -19 }) });
-    }
     const walls = new THREE.Mesh(this.keep(merge(hall)), this.keep(new THREE.MeshStandardMaterial({ color: 0x8c8278, map: wallTex, roughness: .95 })));
     scene.add(walls);
     /* the openings of the arches: deep blue night beyond */
-    const night = [];
-    for (const wx of [-12, -4, 4, 12]) night.push({ geo: place(new THREE.PlaneGeometry(5.4, 9), { x: wx, y: FLOOR + 4.5, z: -19.4 }) });
-    scene.add(new THREE.Mesh(this.keep(merge(night)), this.keep(new THREE.MeshBasicMaterial({ color: 0x0c1626, fog: false }))));
+    scene.add(new THREE.Mesh(this.keep(merge(night)), this.keep(new THREE.MeshBasicMaterial({ color: 0x0e1a2e, fog: false }))));
+    /* wall torches: one batch of flames and one of warm halos that light the stone around them */
+    const tp = new Float32Array(torches.length * 3);
+    torches.forEach((t, i) => tp.set(t, i * 3));
+    const torchGeo = this.keep(new THREE.BufferGeometry());
+    torchGeo.setAttribute('position', new THREE.BufferAttribute(tp, 3));
+    this.haloMat = this.keep(new THREE.PointsMaterial({ size: 7, map: this.keep(texture(glowCanvas('soft'))), color: 0xff7a26, opacity: .3, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
+    this.torchMat = this.keep(new THREE.PointsMaterial({ size: 1.3, map: this.keep(texture(glowCanvas('torch'))), color: 0xffffff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
+    scene.add(new THREE.Points(torchGeo, this.haloMat));
+    scene.add(new THREE.Points(torchGeo, this.torchMat));
+    /* iron holders under the wall torches */
+    const holders = torches.map(([tx, ty, tz]) => ({ geo: place(lathe([[0, 0], [.08, 0], [.22, .25], [.25, .32], [0, .28]], 10), { x: tx, y: ty - .55, z: tz }), color: 0x2a2624 }));
 
     /* braziers: iron bowls of fire on stone pedestals at the corners of the dais */
     const flameTex = this.keep(texture(glowCanvas('flame')));
@@ -445,7 +616,7 @@ export class WizardBoard {
         this.flames.push(f);
       }
     }
-    scene.add(new THREE.Mesh(this.keep(merge(iron)), this.keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .4, emissive: 0x200800 }))));
+    scene.add(new THREE.Mesh(this.keep(merge(iron.concat(holders))), this.keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .4, emissive: 0x200800 }))));
 
     /* light: a cool soft light from high above, warm fire from two braziers, very little else */
     this.hemi = new THREE.HemisphereLight(0xa8b4d0, 0x2a2826, .55);
@@ -497,6 +668,66 @@ export class WizardBoard {
     this.sparkTex = this.keep(texture(glowCanvas('spark')));
     this.smokeTex = this.keep(texture(glowCanvas('smoke')));
     this.crackTex = this.keep(texture(crackCanvas()));
+
+    /* the flash of a blow: a warm light that bursts out of a breaking statue */
+    this.boomLight = new THREE.PointLight(0xffb060, 0, 7, 2);
+    scene.add(this.boomLight);
+
+    /* piece symbols: one batch of camera-facing badges floating over the statues' heads */
+    const quad = new THREE.PlaneGeometry(1, 1), bg = this.keep(new THREE.InstancedBufferGeometry());
+    bg.index = quad.index;
+    bg.setAttribute('position', quad.attributes.position);
+    bg.setAttribute('uv', quad.attributes.uv);
+    this.keep(quad);
+    this.badgeAttr = {
+      iPos: new THREE.InstancedBufferAttribute(new Float32Array(40 * 3), 3),
+      iCell: new THREE.InstancedBufferAttribute(new Float32Array(40 * 2), 2),
+      iTurn: new THREE.InstancedBufferAttribute(new Float32Array(40), 1)
+    };
+    for (const [k, a] of Object.entries(this.badgeAttr)) { a.setUsage(THREE.DynamicDrawUsage); bg.setAttribute(k, a); }
+    bg.instanceCount = 0;
+    this.badgeMat = this.keep(new THREE.ShaderMaterial({
+      uniforms: { map: { value: null }, uSize: { value: .8 }, uOpacity: { value: 1 }, uTurnMix: { value: 1 } },
+      vertexShader: BADGE_VERT, fragmentShader: BADGE_FRAG, transparent: true, depthTest: false, depthWrite: false
+    }));
+    this.badges = new THREE.Mesh(bg, this.badgeMat);
+    this.badges.frustumCulled = false;
+    this.badges.renderOrder = 10;
+    scene.add(this.badges);
+  }
+  /* the badge picture, painted again only when the sides' colours change */
+  badgeTexture(teamW, teamB) {
+    const key = teamW + teamB;
+    if (key === this.badgeKey) return;
+    this.badgeKey = key;
+    if (this.badgeTex) this.badgeTex.dispose();
+    this.badgeTex = new THREE.CanvasTexture(badgeAtlas(teamW, teamB));
+    this.badgeTex.anisotropy = 4;
+    this.badgeMat.uniforms.map.value = this.badgeTex;
+  }
+  /* every frame: each badge floats over its statue's head, following it as it moves */
+  placeBadges() {
+    const on = this.opts.icons !== false && !!this.badgeTex, w = this.cineW;
+    this.badges.visible = on && w < .98;
+    if (!this.badges.visible) return;
+    const { iPos, iCell, iTurn } = this.badgeAttr, table = this.table();
+    let n = 0;
+    const add = g => {
+      if (!g.visible || n >= 40) return;
+      const u = g.userData, white = u.code ? u.code[0] === u.code[0].toUpperCase() : true;
+      /* seen from the side, over the head; seen from straight above, lower, so it stays over its own square */
+      iPos.setXYZ(n, g.position.x, Math.max(0, g.position.y) + (table ? u.height * .6 : u.height + .26), g.position.z);
+      iCell.setXY(n, GLYPHS.indexOf(u.type), white ? 1 : 0);
+      iTurn.setX(n, u.turned ? Math.PI : 0);
+      n++;
+    };
+    for (const [sq, g] of this.meshes) if (!(this.fallen && this.fallen.sq === sq && this.fallen.a > 0)) add(g);
+    for (const g of this.dying) add(g);
+    for (const a of Object.values(this.badgeAttr)) a.needsUpdate = true;
+    this.badges.geometry.instanceCount = n;
+    this.badgeMat.uniforms.uOpacity.value = 1 - smooth(0, .6, w);
+    this.badgeMat.uniforms.uTurnMix.value = 1 - w;
+    this.badgeMat.uniforms.uSize.value = this.table() ? .72 : .8;
   }
   /* reflections for polished stone and metal: a small dark room with a cool skylight and two fires */
   environment() {
@@ -563,7 +794,7 @@ export class WizardBoard {
     /* knights look to the side so their profile shows */
     const rest = (turned ? Math.PI : 0) + (type === 'N' ? (colour === 'w' ? 1.05 : -1.05) : 0);
     group.rotation.y = rest;
-    Object.assign(group.userData, { rest, arm, body: mesh, ring, team, type, height: HEIGHT[type] });
+    Object.assign(group.userData, { rest, arm, body: mesh, ring, team, type, turned, height: HEIGHT[type] });
     return group;
   }
 
@@ -581,18 +812,26 @@ export class WizardBoard {
     const first = !this.state, flipped = first || this.opts.flip !== o.flip;
     const key = Array.from({ length: 64 }, (_, sq) => this.codeOf(state, o, sq)).join(',') + o.flip;
     const same = key === this.drawnKey;
-    /* a redraw of the same position (a tap, a clock) lets a running move finish */
-    if (this.anim && !same) this.finish();
+    /* a redraw of the same position (a tap, a clock) lets a running move or camera sequence finish */
+    if ((this.anim || this.cine) && !same) this.finish();
     this.opts = o;
     this.state = state;
     this.drawnKey = key;
+    this.badgeTexture(o.team('w'), o.team('b'));
+    const check = typeof o.check === 'number' ? o.check : -1;
     if (!same) {
+      /* checkmate: the beaten king lies on the board, fallen away from the piece that gave mate */
+      this.fallen = o.mate && check >= 0 ? { sq: check, dir: this.fallDir(o, check), a: 1 } : null;
       let skip = null;
       if (o.animate && !flipped) skip = this.start(o.animate, state);
       this.sync(state, skip);
     }
-    const check = typeof o.check === 'number' ? o.check : -1;
-    if (check >= 0 && check !== this.lastCheck && !first) this.lightning();
+    if (check >= 0 && check !== this.lastCheck && !first) {
+      /* with a camera sequence the lightning waits for the blow, or for the king's fall */
+      if (this.mateNext) { /* the mate sequence strikes */ }
+      else if (this.cine) this.cine.boltAtImpact = true;
+      else this.lightning();
+    }
     this.lastCheck = check;
     this.glows();
     this.measure();
@@ -624,12 +863,30 @@ export class WizardBoard {
         this.scene.add(g);
         this.meshes.set(sq, g);
       }
-      g.position.copy(this.at(sq));
-      g.rotation.set(0, g.userData.rest, 0);
       g.userData.arm.rotation.x = REST;
       g.userData.ring.position.y = 0;
+      if (this.fallen && this.fallen.sq === sq && g.userData.type === 'K') this.poseKing(g);
+      else {
+        g.position.copy(this.at(sq));
+        g.rotation.set(0, g.userData.rest, 0);
+        g.userData.ring.visible = true;
+      }
     }
     this.renderer.shadowMap.needsUpdate = true;
+  }
+  fallDir(o, king) {
+    const k = this.at(king), d = o.last ? k.clone().sub(this.at(o.last[1])) : new THREE.Vector3(0, 0, -1);
+    d.y = 0;
+    return d.lengthSq() > .01 ? d.normalize() : new THREE.Vector3(0, 0, 1);
+  }
+  /* the mated king tips over its foot's edge, top first, towards fallen.dir */
+  poseKing(g) {
+    const f = this.fallen, d = f.dir, base = this.at(f.sq), sign = f.a < 0 ? -1 : 1, R = .36;
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(d.z, 0, -d.x), f.a * (Math.PI / 2 - .1));
+    g.quaternion.copy(q).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), g.userData.rest));
+    const pivot = base.clone().addScaledVector(d, R * sign);
+    g.position.copy(pivot).add(d.clone().multiplyScalar(-R * sign).applyQuaternion(q));
+    g.userData.ring.visible = Math.abs(f.a) < .02;
   }
 
   /* ---------- the board picture ---------- */
@@ -770,11 +1027,22 @@ export class WizardBoard {
     /* lens shift: scale and move the picture so the board and its frame fill the box */
     const margin = table ? .008 : .004;
     const s = Math.min(f.sx, f.sy) * (1 - margin);
+    this.playPose = { pos: cam.position.clone(), look: new THREE.Vector3(), up: cam.up.clone(), fov: cam.fov, near: .5, scale: s, lx: s * (f.x0 + f.x1) / 2, ly: s * (f.y0 + f.y1) / 2, w: 0 };
+    if (!this.cine) this.applyCamera(this.playPose, 0, 0);
+  }
+  applyCamera(p, ox, oy, jolt) {
+    const cam = this.camera;
+    cam.position.copy(p.pos);
+    if (jolt) cam.position.add(jolt);
+    cam.up.copy(p.up).normalize();
+    cam.lookAt(p.look);
+    cam.fov = p.fov; cam.near = p.near;
+    cam.updateProjectionMatrix();
     const m = cam.projectionMatrix.elements;
-    m[0] *= s; m[5] *= s;
-    m[8] = s * (f.x0 + f.x1) / 2; m[9] = s * (f.y0 + f.y1) / 2;
-    this.lens = [m[8], m[9]];
+    m[0] *= p.scale; m[5] *= p.scale;
+    m[8] = p.lx + ox; m[9] = p.ly + oy;
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+    cam.updateMatrixWorld();
   }
   table() { const o = this.opts; return o.table !== undefined ? !!o.table : !!(o.turned && o.turned('w') !== o.turned('b')); }
 
@@ -803,6 +1071,8 @@ export class WizardBoard {
     return bodySq;
   }
   pointer(e) {
+    /* a tap during a camera sequence skips to its end: the play view comes back and nothing is chosen */
+    if (this.cine || this.mateNext || (this.anim && this.anim.cinema)) { e.preventDefault(); this.skip(); return; }
     if (!this.handlers.down) return;
     e.preventDefault();
     const sq = this.pick(e.clientX, e.clientY);
@@ -825,12 +1095,14 @@ export class WizardBoard {
   }
 
   /* ---------- moves, captures, lightning ---------- */
+  cinemaOn() { return this.opts.cinema !== false && !(reduced && reduced.matches); }
   start(a, state) {
     const mover = this.meshes.get(a.from);
     if (!mover) return null;
+    const vnow = this.clock(), cinema = this.cinemaOn();
     const capSq = a.ep !== undefined ? a.ep : a.to;
     const victim = capSq !== a.from ? this.meshes.get(capSq) || null : null;
-    if (victim) this.meshes.delete(capSq);
+    if (victim) { this.meshes.delete(capSq); this.dying.add(victim); }
     this.meshes.delete(a.from);
     this.meshes.set(a.to, mover);
     const skip = new Set([a.to]);
@@ -839,6 +1111,8 @@ export class WizardBoard {
       rook = this.meshes.get(a.rook[0]) || null;
       if (rook) { this.meshes.delete(a.rook[0]); this.meshes.set(a.rook[1], rook); skip.add(a.rook[1]); }
     }
+    /* checkmate: the king stands until the mate sequence (or the end of the move) knocks it over */
+    if (this.fallen) { this.fallen.a = 0; this.mateNext = cinema; }
     const knight = mover.userData.type === 'N';
     mover.userData.ring.position.y = 0;
     const from = mover.position.clone().setY(0), to = this.at(a.to);
@@ -850,15 +1124,18 @@ export class WizardBoard {
     const rFrom = rook ? rook.position.clone().setY(0) : null, rTo = rook ? this.at(a.rook[1]) : null;
     /* the stone grinds across the board: longer slides take a little longer */
     const glide = Math.min(800, 360 + 75 * from.distanceTo(reach));
-    const t0 = performance.now(), total = victim ? glide + SWING + FINISH : glide, speed = slow();
+    const film = cinema && !!victim, delay = film ? CINE_IN : 0;
+    const t0 = vnow + delay, total = victim ? glide + SWING + FINISH : glide, impactAt = glide + SWING * IMPACT;
     let struck = false;
     /* pieces slide on the board; a knight leaps */
     const slide = (p, a0, b0, t, leap) => { p.lerpVectors(a0, b0, ease(t)); p.y = leap ? Math.sin(Math.PI * t) * .8 : 0; };
-    this.dust(knight ? null : [from, reach], glide, mover);
-    if (rook) this.dust([rFrom, rTo], glide, rook);
+    this.dust(knight ? null : [from, reach], glide, mover, delay);
+    if (rook) this.dust([rFrom, rTo], glide, rook, delay);
+    if (film) this.captureFilm(mover, from, reach, to, vpos, glide);
     this.anim = {
+      cinema: film,
       step: now => {
-        const t = (now - t0) / speed;
+        const t = now - t0;
         const g = clamp01(t / glide);
         slide(mover.position, from, reach, g, knight);
         /* a little grinding wobble while it moves */
@@ -866,6 +1143,8 @@ export class WizardBoard {
         mover.rotation.z = wob;
         if (rook) { slide(rook.position, rFrom, rTo, g, false); rook.rotation.z = wob; }
         if (victim) {
+          /* time slows right around the blow */
+          if (film) this.timeScale = slowmo(t - impactAt);
           mover.rotation.y = angleLerp(rest, faceYaw, clamp01(g / .35));
           const u = clamp01((t - glide) / SWING);
           if (t > glide) {
@@ -874,7 +1153,7 @@ export class WizardBoard {
             /* the whole statue leans into the blow */
             mover.rotation.x = u < .5 ? lerp(0, -.08, u / .5) : u < IMPACT ? lerp(-.08, .14, (u - .5) / (IMPACT - .5)) : lerp(.14, 0, (u - IMPACT) / (1 - IMPACT));
           }
-          if (!struck && u >= IMPACT) { struck = true; this.shatter(victim, dir); }
+          if (!struck && u >= IMPACT) { struck = true; this.blow(victim, dir, film); }
           if (t > glide + SWING) {
             const f = clamp01((t - glide - SWING) / FINISH);
             slide(mover.position, reach, to, f, false);
@@ -885,7 +1164,7 @@ export class WizardBoard {
         return t >= total;
       },
       end: () => {
-        if (victim && !struck) this.scene.remove(victim);
+        if (victim && !struck) { this.scene.remove(victim); this.dying.delete(victim); }
         mover.rotation.set(0, rest, 0);
         arm.rotation.x = REST;
         if (rook) rook.rotation.set(0, rook.userData.rest, 0);
@@ -893,13 +1172,188 @@ export class WizardBoard {
     };
     return skip;
   }
-  /* snap whatever is moving to where it belongs */
+  /* the blow lands: the statue breaks, the sound is told when, and the camera knows what comes next */
+  blow(victim, dir, film) {
+    this.shatter(victim, dir, film);
+    if (this.handlers.impact) this.handlers.impact({ kind: 'capture', cinema: film, check: this.opts.check >= 0, mate: !!this.fallen });
+    const c = this.cine;
+    if (!film || !c) return;
+    const t = this.cineT();
+    c.struck = t;
+    if (c.boltAtImpact) this.lightning();
+    if (this.mateNext) this.startMate(t + CINE_HOLD);
+    else this.addShot(t + CINE_HOLD, CINE_OUT, null, 'play');
+  }
+  /* snap whatever is moving to where it belongs, and bring the play view back */
   finish() {
     if (this.anim) { this.anim.end(); this.anim = null; }
     for (const f of this.fx) f.dispose();
     this.fx = [];
     this.shake = null;
+    this.boom = null;
+    this.boomLight.intensity = 0;
+    this.timeScale = 1;
+    this.mateNext = false;
+    for (const g of this.dying) this.scene.remove(g);
+    this.dying.clear();
+    if (this.fallen) this.fallen.a = 1;
+    this.endCine();
     if (this.state) this.sync(this.state);
+  }
+  skip() {
+    this.finish();
+    this.glows();
+    this.paint();
+    this.wake();
+  }
+
+  /* ---------- the camera director ---------- */
+  /* A sequence is a track of shots. Each shot is a function of the sequence's time giving a camera pose;
+     the camera eases from one shot into the next over that shot's blend time. A null shot is the play view. */
+  startCine(kind) {
+    this.cine = { kind, t0: this.ct, name: 'play', track: [{ at: 0, blend: 1, shot: null, name: 'play' }], events: [], updates: [], hidden: [] };
+    this.shotCount++;
+  }
+  cineT() { return this.cine ? this.ct - this.cine.t0 : 0; }
+  addShot(at, blend, shot, name) { this.cine.track.push({ at, blend, shot, name }); }
+  endCine() {
+    if (!this.cine) return;
+    for (const g of this.cine.hidden) g.visible = true;
+    this.cine = null;
+    this.cineW = 0;
+    if (this.playPose) this.applyCamera(this.playPose, 0, 0);
+  }
+  cinePose() {
+    const c = this.cine, t = this.cineT(), track = c.track;
+    let i = 0;
+    while (i + 1 < track.length && track[i + 1].at <= t) i++;
+    const seg = track[i], shot = s => (s.shot ? s.shot(t) : this.playPose);
+    c.name = seg.name;
+    if (i === 0) return shot(seg);
+    const u = ease(clamp01((t - seg.at) / seg.blend)), a = shot(track[i - 1]), b = shot(seg);
+    if (!seg.shot && i === track.length - 1) {
+      /* on the way back: the statues hidden from the camera return halfway, the sequence ends on arrival */
+      if (u > .5) { for (const g of c.hidden) g.visible = true; c.hidden = []; }
+      if (u >= 1) c.done = true;
+    }
+    return lerpPose(a, b, u);
+  }
+  /* statues standing between the camera and what it films, or right in front of the lens, step aside for the shot */
+  blockers(samples, exclude) {
+    const out = [];
+    for (const g of this.meshes.values()) {
+      if (exclude.has(g) || !g.visible) continue;
+      const b = g.position.clone().setY(.1), top = b.clone().setY(g.userData.height * .92);
+      if (samples.some(({ cam, targets }) => segDist(cam, cam, b, top) < .8 || targets.some(x => segDist(cam, x, b, top) < .4))) out.push(g);
+    }
+    return out;
+  }
+  hide(list) { for (const g of list) { g.visible = false; this.cine.hidden.push(g); } }
+  /* the capture, filmed from the board itself: one of four framings, chosen in turn, unless another sees more */
+  captureFilm(mover, from, reach, to, vpos, glide) {
+    this.startCine('capture');
+    const V = vpos, d = V.clone().sub(from).setY(0).normalize(), h = mover.userData.height;
+    const live = () => mover.position.clone().setY(0);
+    const struck = () => (this.cine && this.cine.struck !== undefined ? this.cine.struck : 1e9);
+    const keep = p => { p.x = Math.max(-6.2, Math.min(6.2, p.x)); p.z = Math.max(-6.2, Math.min(6.2, p.z)); p.y = Math.max(.18, p.y); return p; };
+    const framing = (kind, sign) => (t, M) => {
+      M = M || live();
+      const k = smooth(0, 2800, t), phi = (k - .5) * .35 * sign;
+      const s0 = new THREE.Vector3(d.z, 0, -d.x).multiplyScalar(sign);
+      const side = s0.clone().multiplyScalar(Math.cos(phi)).addScaledVector(d, Math.sin(phi));
+      const c = M.clone().add(V).multiplyScalar(.5), gap = M.distanceTo(V);
+      const punch = 5 * smooth(struck(), struck() + 260, t);   /* a hard push in at the blow */
+      let pos, look, fov;
+      if (kind === 'side') {
+        pos = c.clone().addScaledVector(side, 2.7 + .32 * gap - .5 * k).addScaledVector(d, -.3).setY(.5 - .12 * k);
+        look = c.clone().setY(.62); fov = 42 - 6 * k - punch;
+      } else if (kind === 'shoulder') {
+        /* behind the attacker and well off to one side, so the victim shows past its shoulder */
+        pos = M.clone().addScaledVector(d, -1.9).addScaledVector(side, 1.5).setY(h * .72 + .2 - .12 * k);
+        look = V.clone().setY(.5); fov = 44 - 7 * k - punch;
+      } else if (kind === 'hero') {
+        pos = V.clone().addScaledVector(d, .9).addScaledVector(side, 1.75).setY(.22);
+        look = M.clone().setY(h * .72); fov = 52 - 8 * k - punch;
+      } else {
+        pos = c.clone().addScaledVector(side, 4.8 - .9 * k).addScaledVector(d, -1.4).setY(.9 - .2 * k);
+        look = c.clone().setY(.45); fov = 33 - 5 * k - punch * .6;
+      }
+      return { pos: keep(pos), look, up: UP, fov, near: .08, scale: 1, lx: 0, ly: 0, w: 1 };
+    };
+    /* where the attacker will be at a few moments of the shot, to find what would stand in the way */
+    const moments = [[CINE_IN, from], [CINE_IN + glide * .5, from.clone().lerp(reach, .5)], [CINE_IN + glide + 300, reach], [CINE_IN + glide + 1300, to]];
+    const exclude = new Set([mover, ...this.dying]);
+    const kinds = ['side', 'shoulder', 'hero', 'wide'], first = typeof window.__wizardShot === 'number' ? window.__wizardShot % 4 : this.shotCount % 4;  /* tests may pick one */
+    let best = null;
+    for (let n = 0; n < 4; n++) {
+      const kind = kinds[(first + n) % 4];
+      for (const sign of [1, -1]) {
+        const shot = framing(kind, sign);
+        const samples = moments.map(([t, M]) => ({ cam: shot(t, M).pos, targets: [V.clone().setY(.5), M.clone().setY(h * .6)] }));
+        const hidden = this.blockers(samples, exclude);
+        /* each later framing has to see clearly better to be chosen */
+        const cost = hidden.length + n * 2.5;
+        if (!best || cost < best.cost) best = { cost, kind, shot, hidden };
+      }
+    }
+    this.hide(best.hidden);
+    this.addShot(0, CINE_IN, best.shot, best.kind);
+  }
+  /* checkmate: circle the beaten king low and slow, lightning, and down it goes */
+  startMate(tm) {
+    this.mateNext = false;
+    if (!this.cine) this.startCine('mate');
+    const c = this.cine, f = this.fallen, king = f && this.meshes.get(f.sq);
+    if (!f || !king) { this.addShot(tm, CINE_OUT, null, 'play'); return; }
+    c.kind = 'mate';
+    const K = this.at(f.sq), d = f.dir;
+    /* start side-on to the fall, on the side nearer the players' view, and drift around */
+    let side = new THREE.Vector3(d.z, 0, -d.x);
+    if (side.z < 0) side.negate();
+    const a0 = Math.atan2(side.x, side.z), turn = side.x * d.z - side.z * d.x > 0 ? -1 : 1;
+    const shot = t => {
+      const u = t - tm, k = smooth(0, MATE_OUT + CINE_OUT, u), a = a0 + turn * u * .00022;
+      const r = 4.3 - .8 * k, pos = K.clone().add(new THREE.Vector3(Math.sin(a) * r, 0, Math.cos(a) * r));
+      pos.x = Math.max(-6.2, Math.min(6.2, pos.x)); pos.z = Math.max(-6.2, Math.min(6.2, pos.z));
+      pos.y = 1.35 - .7 * k;
+      const look = K.clone().addScaledVector(d, .55 * clamp01(f.a)).setY(.62 - .32 * clamp01(f.a));
+      return { pos, look, up: UP, fov: 42 - 6 * k, near: .08, scale: 1, lx: 0, ly: 0, w: 1 };
+    };
+    const samples = [0, 900, 1800, 2800].map(u => ({ cam: shot(tm + u).pos, targets: [K.clone().setY(.7), K.clone().addScaledVector(d, .8).setY(.3)] }));
+    const mater = this.opts.last ? this.meshes.get(this.opts.last[1]) : null;
+    this.hide(this.blockers(samples, new Set([king, mater])));
+    this.addShot(tm, MATE_IN, shot, 'mate');
+    const fall = tm + MATE_FALL, land = fall + MATE_DROP;
+    c.events.push({ at: tm + MATE_BOLT, fn: () => { this.lightning(); if (this.handlers.impact) this.handlers.impact({ kind: 'bolt' }); } });
+    c.events.push({ at: land, fn: () => {
+      if (!(reduced && reduced.matches)) this.shake = { t0: this.ct, dur: 480, amp: 8, world: .07 };
+      const head = K.clone().addScaledVector(d, 1.35);
+      this.boom = { t0: this.ct, peak: 22, at: head.clone().setY(.4) };
+      const r = Math.random, smoke = this.cloud(40, 1, 0xa39888, () => {
+        const ang = r() * Math.PI * 2, p = K.clone().addScaledVector(d, .3 + r() * 1.2);
+        p.y = .08;
+        return { p, v: new THREE.Vector3(Math.cos(ang) * (1.4 + r() * 2), .25 + r() * .8, Math.sin(ang) * (1.4 + r() * 2)) };
+      }, 1500, 40);
+      this.fx.push(smoke);
+      if (this.handlers.impact) this.handlers.impact({ kind: 'fall' });
+    } });
+    c.updates.push(t => {
+      const x = t - fall;
+      /* a shudder, then it tips, gathers speed like a falling tower, bounces once and lies still */
+      f.a = x < -320 ? 0 : x < 0 ? -.035 * Math.sin(Math.PI * (x + 320) / 320) : x < MATE_DROP ? Math.pow(x / MATE_DROP, 2) : x < MATE_DROP + 240 ? 1 - .07 * Math.sin(Math.PI * (x - MATE_DROP) / 240) : 1;
+      this.poseKing(king);
+      this.renderer.shadowMap.needsUpdate = true;
+    });
+    this.addShot(tm + MATE_OUT, CINE_OUT, null, 'play');
+  }
+  /* advance the clocks: ct with real time, vt slowed by the time scale (and by window.__wizardSlow in tests) */
+  clock() {
+    const real = performance.now(), d = Math.max(0, real - this.lastReal);
+    this.lastReal = Math.max(this.lastReal, real);
+    const k = d / slow();
+    this.ct += k;
+    this.vt += k * this.timeScale;
+    return this.vt;
   }
   /* a soft cloud of grey points: emit(i) gives each point its start and its drift */
   cloud(n, size, color, emit, life, fadeIn) {
@@ -911,10 +1365,10 @@ export class WizardBoard {
     const pts = new THREE.Points(geo, mat);
     pts.renderOrder = 3;
     this.scene.add(pts);
-    const start = Float32Array.from(pos), speed = slow(), t0 = performance.now();
+    const start = Float32Array.from(pos), t0 = this.vt;
     return {
       step: now => {
-        const t = (now - t0) / speed;
+        const t = now - t0;
         for (let i = 0; i < n; i++) {
           const age = (t - born[i]) / 1000;
           if (age < 0) { pos[i * 3 + 1] = -20; continue; }
@@ -931,20 +1385,22 @@ export class WizardBoard {
     };
   }
   /* dust kicked up at the base of a sliding piece */
-  dust(path, glide, piece) {
+  dust(path, glide, piece, delay) {
     if (!path) return;
-    const [a, b] = path, n = 26, r = Math.random;
+    const [a, b] = path, n = 26, r = Math.random, wait = delay || 0;
     const fx = this.cloud(n, .32, 0x8c837a, i => {
       const t = i / n, p = a.clone().lerp(b, ease(t)), ang = r() * Math.PI * 2;
       p.x += Math.cos(ang) * .32; p.z += Math.sin(ang) * .32; p.y = .05;
-      return { p, v: new THREE.Vector3(Math.cos(ang) * .6, .25 + r() * .3, Math.sin(ang) * .6), at: t * glide };
-    }, glide + 650, 120);
-    fx.step(performance.now());
+      return { p, v: new THREE.Vector3(Math.cos(ang) * .6, .25 + r() * .3, Math.sin(ang) * .6), at: wait + t * glide };
+    }, wait + glide + 650, 120);
+    fx.step(this.vt);
     this.fx.push(fx);
   }
-  /* the blow lands: cracks glow, the statue bursts into chunks that lie as rubble, then sink away */
-  shatter(victim, dir) {
+  /* the blow lands: cracks glow, the statue bursts into chunks that lie as rubble, then sink away.
+     big: the filmed version, more and larger chunks, a ring of dust racing over the squares and a flash */
+  shatter(victim, dir, big) {
     const body = victim.userData.body, h = victim.userData.height, origin = victim.position.clone().setY(0);
+    const crack = big ? CINE_CRACK : CRACK;
     const crackMat = body.material.clone();
     crackMat.emissive = new THREE.Color(0xffb070);
     crackMat.emissiveMap = this.crackTex;
@@ -954,63 +1410,78 @@ export class WizardBoard {
     const mat = body.material.clone();
     mat.emissiveMap = null; mat.emissiveIntensity = 0; mat.bumpMap = null;
     mat.transparent = true;
-    const n = 24, r = Math.random, parts = [];
+    const n = big ? 40 : 24, r = Math.random, parts = [], power = big ? 1.4 : 1;
+    /* filmed: nothing is thrown straight at the camera */
+    const lensAt = big ? Math.atan2(this.camera.position.z - origin.z, this.camera.position.x - origin.x) : null;
     for (let i = 0; i < n; i++) {
       /* thrown away from the attacker, who steps into the square */
-      const a = dir ? Math.atan2(dir.z, dir.x) + (r() - .5) * 3 : r() * Math.PI * 2, out = .9 + r() * 1.8, big = i < 14;
-      const s = big ? 1 + r() * .9 : .45 + r() * .4;
+      let a = dir ? Math.atan2(dir.z, dir.x) + (r() - .5) * 3 : r() * Math.PI * 2;
+      if (lensAt !== null) { const off = angleLerp(lensAt, a, 1) - lensAt; if (Math.abs(off) < .9) a = lensAt + Math.sign(off || 1) * (.9 + r() * .5); }
+      const out = (.9 + r() * 1.8) * power, bigOne = i < (big ? 18 : 14);
+      const s = (bigOne ? 1 + r() * .9 : .45 + r() * .4) * (big ? 1.25 : 1);
       parts.push({
         p: new THREE.Vector3(origin.x + Math.cos(a) * .14, .1 + r() * h * .9, origin.z + Math.sin(a) * .14),
-        v: new THREE.Vector3(Math.cos(a) * out, .8 + r() * 2.4, Math.sin(a) * out),
+        v: new THREE.Vector3(Math.cos(a) * out, (.8 + r() * 2.4) * (big ? 1.2 : 1), Math.sin(a) * out),
         q: new THREE.Quaternion().setFromEuler(new THREE.Euler(r() * 6, r() * 6, r() * 6)),
-        w: new THREE.Vector3(r() - .5, r() - .5, r() - .5).normalize(), spin: 5 + r() * 10, s, rest: false
+        w: new THREE.Vector3(r() - .5, r() - .5, r() - .5).normalize(), spin: 5 + r() * 10, s,
+        k: new THREE.Vector3(.7 + r() * .6, .6 + r() * .9, .7 + r() * .6), rest: false
       });
     }
     const chunks = new THREE.InstancedMesh(this.chunkGeo, mat, n);
     chunks.castShadow = false;
     chunks.visible = false;
     this.scene.add(chunks);
-    const m = 46, sp = new Float32Array(m * 3), sv = [];
+    const m = big ? 110 : 46, sp = new Float32Array(m * 3), sv = [];
     for (let i = 0; i < m; i++) {
       sp.set([origin.x, .2 + r() * h * .7, origin.z], i * 3);
-      const a = r() * Math.PI * 2, out = 1 + r() * 3.5;
+      const a = r() * Math.PI * 2, out = (1 + r() * 3.5) * power;
       sv.push([Math.cos(a) * out, 1 + r() * 4, Math.sin(a) * out]);
     }
     const sparkGeo = new THREE.BufferGeometry();
     sparkGeo.setAttribute('position', new THREE.BufferAttribute(sp, 3));
-    const sparkMat = new THREE.PointsMaterial({ size: .34, map: this.sparkTex, color: 0xffc46b, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 });
+    const sparkMat = new THREE.PointsMaterial({ size: big ? .2 : .34, map: this.sparkTex, color: 0xffc46b, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 });
     const sparks = new THREE.Points(sparkGeo, sparkMat);
     this.scene.add(sparks);
-    let smoke = null;
-    const speed = slow(), t0 = performance.now(), m4 = new THREE.Matrix4(), dq = new THREE.Quaternion(), scale = new THREE.Vector3(), down = new THREE.Vector3();
+    let smoke = null, ring = null;
+    /* rubble falls to the board, or off it onto the steps of the dais and the floor */
+    const ground = (x, z) => { const e = Math.max(Math.abs(x), Math.abs(z)); return e < SIZE / 2 ? 0 : e < SIZE / 2 + .4 ? -THICK : e < SIZE / 2 + 1 ? -THICK - STEP1 : FLOOR; };
+    const t0 = this.vt, m4 = new THREE.Matrix4(), dq = new THREE.Quaternion(), scale = new THREE.Vector3(), down = new THREE.Vector3();
     let last = t0, broken = false;
     const fx = {
       step: now => {
-        /* physics runs on the animation's own clock (slowed in tests), in small steps */
-        const t = (now - t0) / speed, dtAll = Math.min(.1, (now - last) / 1000 / speed), steps = Math.ceil(dtAll / .02) || 1, dt = dtAll / steps;
+        /* physics runs on the animation's own clock (slowed at the blow, and in tests), in small steps */
+        const t = now - t0, dtAll = Math.min(.1, (now - last) / 1000), steps = Math.ceil(dtAll / .02) || 1, dt = dtAll / steps;
         last = now;
-        if (t < CRACK) {
+        if (t < crack) {
           /* the instant of the blow: cracks flash across the stone, the statue shudders */
-          crackMat.emissiveIntensity = 3 * Math.sin(Math.PI * t / CRACK) + .5;
+          crackMat.emissiveIntensity = 3 * Math.sin(Math.PI * t / crack) + .5;
           victim.position.x = origin.x + (r() - .5) * .04;
           return false;
         }
         if (!broken) {
           broken = true;
           this.scene.remove(victim);
+          this.dying.delete(victim);
           crackMat.dispose();
           chunks.visible = true;
-          if (!(reduced && reduced.matches)) this.shake = { t0: now, speed };
-          smoke = this.cloud(34, 1, 0xa39888, () => {
+          if (!(reduced && reduced.matches)) this.shake = big ? { t0: this.ct, dur: 560, amp: 11, world: .1 } : { t0: this.ct, dur: SHAKE, amp: 5 };
+          this.boom = { t0: this.ct, peak: big ? 45 : 16, at: origin.clone().setY(h * .55) };
+          smoke = this.cloud(big ? 52 : 34, big ? 1.35 : 1, 0xa39888, () => {
             const a = r() * Math.PI * 2, p = origin.clone();
             p.x += Math.cos(a) * .2; p.z += Math.sin(a) * .2; p.y = .1 + r() * h * .6;
-            return { p, v: new THREE.Vector3(Math.cos(a) * (1 + r() * 1.5), .3 + r() * 1.2, Math.sin(a) * (1 + r() * 1.5)) };
-          }, DUST, 40);
+            return { p, v: new THREE.Vector3(Math.cos(a) * (1 + r() * 1.5) * power, .3 + r() * 1.2, Math.sin(a) * (1 + r() * 1.5) * power) };
+          }, big ? 1500 : DUST, 40);
+          if (big) ring = this.cloud(44, .8, 0x9a8f80, i => {
+            const a = i / 44 * Math.PI * 2 + r() * .2, p = origin.clone();
+            p.x += Math.cos(a) * .3; p.z += Math.sin(a) * .3; p.y = .08;
+            return { p, v: new THREE.Vector3(Math.cos(a) * (4 + r() * 1.5), .15 + r() * .3, Math.sin(a) * (4 + r() * 1.5)) };
+          }, 1300, 30);
         }
-        const tb = t - CRACK, sinkAt = RUBBLE - 600;
+        const tb = t - crack, sinkAt = RUBBLE - 600;
         for (let i = 0; i < n; i++) {
-          const s = parts[i], floorY = .07 * s.s;
+          const s = parts[i];
           for (let k = 0; k < steps && !s.rest; k++) {
+            const floorY = ground(s.p.x, s.p.z) + .07 * s.s * s.k.y;
             s.v.y -= 9.8 * dt;
             s.p.addScaledVector(s.v, dt);
             s.q.multiply(dq.setFromAxisAngle(s.w, s.spin * dt));
@@ -1022,7 +1493,9 @@ export class WizardBoard {
           /* after a moment on the board the rubble sinks into the stone */
           const sink = clamp01((tb - sinkAt) / 600);
           down.copy(s.p); down.y -= sink * .25 * s.s;
-          m4.compose(down, s.q, scale.setScalar(s.s * (1 - sink * .4)));
+          /* in a close shot, a chunk flying right at the lens is left out rather than filling the picture */
+          const lens = big && this.cineW > .5 ? clamp01((down.distanceTo(this.camera.position) - .6) / 1) : 1;
+          m4.compose(down, s.q, scale.copy(s.k).multiplyScalar(s.s * (1 - sink * .4) * lens));
           chunks.setMatrixAt(i, m4);
         }
         chunks.instanceMatrix.needsUpdate = true;
@@ -1032,14 +1505,17 @@ export class WizardBoard {
           sp[i * 3] += sv[i][0] * dtAll; sp[i * 3 + 1] += sv[i][1] * dtAll; sp[i * 3 + 2] += sv[i][2] * dtAll;
         }
         sparkGeo.attributes.position.needsUpdate = true;
-        sparkMat.opacity = 1 - clamp01(tb / 900);
+        sparkMat.opacity = 1 - clamp01(tb / (big ? 1200 : 900));
         if (smoke && smoke.step(now)) { smoke.dispose(); smoke = null; }
-        return tb >= RUBBLE && !smoke;
+        if (ring && ring.step(now)) { ring.dispose(); ring = null; }
+        return tb >= RUBBLE && !smoke && !ring;
       },
       dispose: () => {
         this.scene.remove(victim);
+        this.dying.delete(victim);
         this.scene.remove(chunks); this.scene.remove(sparks);
         if (smoke) smoke.dispose();
+        if (ring) ring.dispose();
         chunks.dispose(); mat.dispose(); crackMat.dispose(); sparkGeo.dispose(); sparkMat.dispose();
       }
     };
@@ -1061,17 +1537,31 @@ export class WizardBoard {
   frame(now) {
     this.raf = 0;
     if (this.disposed || document.hidden || !this.host.isConnected || !this.host.getClientRects().length) return;
-    const busy = !!(this.anim || this.fx.length || (this.flash && now - this.flash < 700));
+    const busy = !!(this.anim || this.fx.length || this.cine || (this.flash && now - this.flash < 700));
     const calm = !busy && still();
-    if (calm && !this.dirty) return;             /* sleeps until the next change */
+    if (calm && !this.dirty) { this.clock(); return; }   /* sleeps until the next change */
     this.raf = requestAnimationFrame(n => this.frame(n));
     this.tick++;
     if (!busy && !calm && this.tick % 2) return; /* nothing moving but fire and dust: 30 frames a second */
     const dt = Math.min(.1, (now - (this.lastFrame || now)) / 1000);
     this.lastFrame = now;
     this.dirty = false;
-    if (this.anim && this.anim.step(now)) { this.anim = null; this.sync(this.state); this.glows(); }
-    this.fx = this.fx.filter(f => { if (f.step(now)) { f.dispose(); return false; } return true; });
+    const vnow = this.clock();
+    if (this.anim && this.anim.step(vnow)) {
+      this.anim = null;
+      this.timeScale = 1;
+      /* a mating move without a capture: the mate sequence starts once the piece arrives */
+      if (this.mateNext) this.startMate(this.cine ? this.cineT() : 0);
+      else if (this.fallen && !this.cine) this.fallen.a = 1;
+      this.sync(this.state);
+      this.glows();
+    }
+    this.fx = this.fx.filter(f => { if (f.step(vnow)) { f.dispose(); return false; } return true; });
+    if (this.cine) {
+      const c = this.cine, t = this.cineT();
+      for (const e of c.events) if (!e.done && t >= e.at) { e.done = true; e.fn(); }
+      for (const u of c.updates) u(t);
+    }
     const s = now / 1000, live = !still();
     /* fire */
     if (live) {
@@ -1084,6 +1574,8 @@ export class WizardBoard {
         f.scale.set(u.w * (1 + .06 * n), u.h * (1 + .1 * n), 1);
         f.position.y = u.y + .03 * n;
       });
+      this.torchMat.size = 1.3 * (1 + .07 * Math.sin(s * 11) + .04 * Math.sin(s * 23));
+      this.haloMat.opacity = .3 * (1 + .1 * Math.sin(s * 7.7));
       /* dust drifts and rises slowly, and wraps around */
       const p = this.motes.geometry.attributes.position, seed = this.motes.userData.seed;
       for (let i = 0; i < p.count; i++) {
@@ -1105,31 +1597,47 @@ export class WizardBoard {
       if (t > 700) this.flash = null;
     }
     this.ambient.intensity = bolt * 3.2;
-    this.hemi.intensity = .55 + bolt * 1.5;
+    /* close to the board the statues get a little more cool fill, so both sides read against the dark hall */
+    this.hemi.intensity = .55 + .3 * this.cineW + bolt * 1.5;
     this.key.intensity = 2.6 + bolt * 2.5;
+    /* the flash of a breaking statue */
+    if (this.boom) {
+      const t = this.ct - this.boom.t0;
+      this.boomLight.position.copy(this.boom.at);
+      this.boomLight.intensity = this.boom.peak * Math.exp(-t / 170) * clamp01(t / 25);
+      if (t > 1200) { this.boom = null; this.boomLight.intensity = 0; }
+    }
     /* the chosen piece rises off the board */
     const sel = this.opts.sel;
-    if (!this.anim) {
+    if (!this.anim && !this.cine) {
       for (const [sq, g] of this.meshes) {
+        if (this.fallen && this.fallen.sq === sq) continue;
         const lift = sq === sel ? (calm ? .16 : .16 + Math.sin(s * 4) * .03) : 0;
         if (Math.abs(g.position.y - lift) > .001) { g.position.y = lift; g.userData.ring.position.y = -lift; this.renderer.shadowMap.needsUpdate = true; }
       }
     }
-    /* the ground shakes when a statue breaks */
-    const m = this.camera.projectionMatrix.elements;
-    if (this.lens) {
-      let ox = 0, oy = 0;
+    /* the camera: the play view, or the shot of a sequence; the ground shakes when a statue breaks */
+    let pose = this.playPose;
+    this.cineW = 0;
+    if (this.cine) { pose = this.cinePose(); this.cineW = pose.w; }
+    if (pose) {
+      let ox = 0, oy = 0, jolt = null;
       if (this.shake) {
-        const t = (now - this.shake.t0) / this.shake.speed;
-        if (t > SHAKE) this.shake = null;
+        const t = this.ct - this.shake.t0;
+        if (t > this.shake.dur) this.shake = null;
         else {
-          const amp = 5 * (1 - t / SHAKE), w = this.renderer.domElement.clientWidth || 300;
+          const fade = 1 - t / this.shake.dur, amp = this.shake.amp * fade, w = this.renderer.domElement.clientWidth || 300;
           ox = Math.sin(t * .21) * amp * 2 / w; oy = Math.cos(t * .17) * amp * 2 / w;
+          if (this.shake.world && this.cineW > .5) {
+            const j = this.shake.world * fade * fade;
+            jolt = new THREE.Vector3(Math.sin(t * .13) * j, Math.sin(t * .19 + 1) * j, Math.cos(t * .11) * j);
+          }
         }
       }
-      m[8] = this.lens[0] + ox; m[9] = this.lens[1] + oy;
-      this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
+      this.applyCamera(pose, ox, oy, jolt);
     }
+    if (this.cine && this.cine.done && !this.anim) this.endCine();
+    this.placeBadges();
     this.renderer.render(this.scene, this.camera);
     this.frames.push(now);
     while (this.frames.length && now - this.frames[0] > 1000) this.frames.shift();
@@ -1149,6 +1657,7 @@ export class WizardBoard {
     document.removeEventListener('visibilitychange', this.onVisible);
     if (this.resizer) this.resizer.disconnect();
     for (const x of this.disposables) x.dispose();
+    if (this.badgeTex) this.badgeTex.dispose();
     this.scene.clear();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
