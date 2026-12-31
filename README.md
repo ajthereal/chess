@@ -4,4 +4,4 @@ Chess for two, at one table or on two devices. Keeps a record of every game, rep
 
 A static web app: no build step. Serve the folder over HTTP and open `index.html`.
 
-The move checker is [Stockfish.js](https://github.com/nmrugg/stockfish.js) (GPL v3, see `licenses/`). Fonts are under the SIL Open Font License.
+The move checker is [Stockfish.js](https://github.com/nmrugg/stockfish.js) (GPL v3, see `licenses/`). The Wizard 3D board uses [three.js](https://threejs.org) (MIT, see `licenses/`). Fonts are under the SIL Open Font License.

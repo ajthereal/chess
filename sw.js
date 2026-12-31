@@ -1,11 +1,11 @@
 /* Offline copy. Change VERSION whenever any published file changes. */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const PREFIX = 'duelchess-';
 const CACHE = PREFIX + VERSION;
 /* asked from the network first, so an update shows on the next open */
-const FRESH = ['./', './index.html', './chess.js', './coach.js', './store.js', './cloud.js', './pieces.js', './manifest.webmanifest'];
+const FRESH = ['./', './index.html', './chess.js', './coach.js', './store.js', './cloud.js', './pieces.js', './wizard.js', './manifest.webmanifest'];
 /* large or unchanging: the cached copy wins */
-const KEPT = ['./stockfish.js', './fonts/lilita-one-latin-400-normal.woff2', './fonts/nunito-latin-600-normal.woff2', './fonts/nunito-latin-800-normal.woff2',
+const KEPT = ['./stockfish.js', './three.min.js', './fonts/lilita-one-latin-400-normal.woff2', './fonts/nunito-latin-600-normal.woff2', './fonts/nunito-latin-800-normal.woff2',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png'];
 const url = path => new URL(path, self.location).href;
 const freshSet = new Set(FRESH.map(url)), keptSet = new Set(KEPT.map(url));

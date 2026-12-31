@@ -1,14 +1,14 @@
-"""python3 tests/e2e.py [gate|table|apart|offline|lessons|public|all]"""
-import faulthandler, json, re, shutil, sys, tempfile, traceback
+"""python3 tests/e2e.py [gate|table|apart|offline|lessons|public|wizard|all]"""
+import os, faulthandler, json, re, shutil, sys, tempfile, traceback
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 import server
 
 ROOT = server.ROOT
 SHOTS = ROOT / 'shots'
-PUBLISH = ['index.html', 'chess.js', 'coach.js', 'store.js', 'cloud.js', 'pieces.js', 'stockfish.js', 'sw.js', 'manifest.webmanifest', 'README.md', 'CLAUDE.md',
+PUBLISH = ['index.html', 'chess.js', 'coach.js', 'store.js', 'cloud.js', 'pieces.js', 'wizard.js', 'three.min.js', 'stockfish.js', 'sw.js', 'manifest.webmanifest', 'README.md', 'CLAUDE.md',
            'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'fonts/lilita-one-latin-400-normal.woff2',
-           'fonts/nunito-latin-600-normal.woff2', 'fonts/nunito-latin-800-normal.woff2', 'licenses/stockfish-GPLv3.txt', 'licenses/fonts-OFL.txt']
+           'fonts/nunito-latin-600-normal.woff2', 'fonts/nunito-latin-800-normal.woff2', 'licenses/stockfish-GPLv3.txt', 'licenses/fonts-OFL.txt', 'licenses/three-MIT.txt']
 srv = server.start()
 ORIGIN = f'http://127.0.0.1:{srv.server_address[1]}'
 BASE = ORIGIN + '/index.html'
@@ -769,13 +769,238 @@ def lessons(browser):
     ctx.close()
 
 
+# ---------------------------------------------------------------- the Wizard 3D board
+NOTE_START = 'Happy New Year! Playing chess with you is one of my favourite things.'
+
+
+def wtap(page, name):
+    xy = page.evaluate(f'__wizardSquareXY({sq(name)})')
+    page.mouse.click(xy['x'], xy['y'])
+
+
+def wmoves(page, *seq, wait=True):
+    for m in seq:
+        wtap(page, m[:2])
+        page.wait_for_timeout(80)
+        wtap(page, m[2:4])
+        page.wait_for_timeout(80)
+        if wait:
+            until(page, 'animation over', lambda: not page.evaluate('window.__wizardInfo && __wizardInfo().busy'), 30)
+
+
+def wizard_game(page, where='table', white='blue', who=None):
+    if page.locator('#s-home:visible').count() == 0:
+        home(page)
+    open_sheet(page)
+    pick(page, 'where', where)
+    if who:
+        pick(page, 'who', who)
+    pick(page, 'white', white)
+    pick(page, 'skin', 'wizard')
+    pick(page, 'min', 0)
+    act(page, 'start', '#sheet')
+    # polled on a timer: frame-based polling can stall behind software 3D drawing
+    page.wait_for_function('!!document.querySelector("#boardbox canvas, #boardbox .board")', polling=100, timeout=30000)
+    assert page.locator('#boardbox canvas').count() == 1, 'no 3D board: ' + page.inner_text('#toast')
+    page.wait_for_function('typeof window.__wizardSquareXY === "function"', polling=100)
+
+
+def wizard(browser):
+    mock = server.Server()
+    family = mock.family()
+    ctx, page, _ = new_page(browser, mock, 'wizard', local=joined(mock, family, 'both'))
+    # software drawing is slow: draw only on changes, so screenshots don't queue behind candle frames
+    ctx.add_init_script('window.__wizardStill = true')
+    page.evaluate('window.__wizardStill = true')
+    loaded = []
+    page.on('request', lambda r: 'three.min.js' in r.url and loaded.append(r.url))
+    report = {}
+
+    def classic_first():
+        new_game(page, white='blue', tc=0)
+        expect(page.locator('#boardbox .board')).to_have_count(1)
+        moves(page, 'e2e4')
+        assert not loaded, 'a classic game loaded three.js'
+        home(page)
+
+    def table_play():
+        before = len(errors)
+        wizard_game(page)
+        assert page.locator('#boardbox .board').count() == 0
+        assert loaded, 'three.js loaded for the Wizard board'
+        assert page.evaluate('getComputedStyle(document.querySelector("#sheet")).display') == 'none'
+        assert page.evaluate('__wizardInfo().pieces') == 32
+        g = page.evaluate("JSON.parse(localStorage.getItem('duelchess1')).local.draft")
+        assert g['skin'] == 'wizard', g
+        wtap(page, 'e2')
+        page.wait_for_timeout(300)
+        shot(page, 'wizard-select')
+        wtap(page, 'e4')
+        until(page, 'move done', lambda: not page.evaluate('__wizardInfo().busy'))
+        wmoves(page, 'd7d5')
+        assert len(errors) == before, errors[before:]
+
+    def capture():
+        page.evaluate('window.__wizardSlow = 6')
+        wtap(page, 'e4')
+        page.wait_for_timeout(80)
+        wtap(page, 'd5')
+        page.wait_for_timeout(200)
+        assert page.evaluate('__wizardInfo().busy'), 'the capture animates'
+        page.wait_for_timeout(3600)            # slowed down: the swing and the shatter
+        report['fps while animating'] = page.evaluate('window.__wizardFps')
+        shot(page, 'wizard-capture')
+        page.evaluate('window.__wizardSlow = 1')
+        until(page, 'capture over', lambda: not page.evaluate('__wizardInfo().busy'), 40)
+        assert page.evaluate('__wizardInfo().pieces') == 31
+        assert list(games(page).values())[0]['moves'][-3:] == ['e2e4', 'd7d5', 'e4d5']
+
+    def check_and_thunder():
+        wmoves(page, 'd8d5', 'b1c3')
+        wtap(page, 'd5')
+        page.wait_for_timeout(80)
+        wtap(page, 'e5')
+        report['flash'] = page.evaluate('__wizardInfo().flash')
+        expect(page.locator('#p-bot .warn')).to_have_text('Check! Your king is under attack.')
+        assert report['flash'], 'lightning on check'
+        until(page, 'check over', lambda: not page.evaluate('__wizardInfo().busy'), 30)
+        page.evaluate('window.__wizardStill = false; window.dispatchEvent(new Event("resize"))')
+        page.wait_for_timeout(2500)
+        report['fps idle, candles'] = page.evaluate('window.__wizardFps')
+        report['draw calls'] = page.evaluate('__wizardInfo().calls')
+        page.evaluate('window.__wizardStill = true')
+        page.wait_for_timeout(400)
+        shots_all(page, 'wizard-table')
+
+    def interrupted():
+        # a new position mid-animation snaps cleanly: no ghost or doubled pieces
+        page.evaluate('window.__wizardSlow = 8')
+        wmoves(page, 'f1e2', wait=False)
+        page.wait_for_timeout(300)
+        act(page, 'undo', '#s-play')
+        page.evaluate('window.__wizardSlow = 1')
+        page.wait_for_timeout(300)
+        assert not page.evaluate('__wizardInfo().busy')
+        assert page.evaluate('__wizardInfo().pieces') == 30
+        wmoves(page, 'f1e2')
+        assert page.evaluate('__wizardInfo().pieces') == 30
+
+    def back_to_classic():
+        act(page, 'menu', '#s-play')
+        act(page, 'home', '#sheet')
+        expect(page.locator('#s-home')).to_be_visible()
+        assert page.locator('#boardbox canvas').count() == 0, 'the 3D board is freed when leaving'
+        open_sheet(page)
+        pick(page, 'skin', 'classic')
+        pick(page, 'white', 'blue')
+        act(page, 'start', '#sheet')
+        expect(page.locator('#boardbox .board')).to_have_count(1)
+        assert page.locator('#boardbox canvas').count() == 0
+        assert not page.evaluate('typeof window.__wizardSquareXY === "function"')
+        moves(page, 'd2d4')
+        assert piece(page, 'd4') == 'P'
+        home(page)
+        open_sheet(page)
+        expect(page.locator('#sheet [data-key="skin"][data-value="classic"]')).to_have_attribute('aria-pressed', 'true')
+        act(page, 'close', '#sheet')
+
+    def note():
+        wizard_game(page, white='coral')
+        wmoves(page, 'e2e4', 'f7f6', 'd2d4', 'g7g5', 'd1h5')
+        expect(page.locator('#result h2').first).to_have_text('Coral wins by checkmate!')
+        expect(page.locator('#letter')).to_be_visible(timeout=8000)
+        expect(page.locator('#letter .words')).to_contain_text(NOTE_START)
+        expect(page.locator('#letter .sig')).to_have_text('\u2014 Blue')
+        assert 'rot' in page.get_attribute('#letter', 'class'), 'the note faces coral at one table'
+        page.wait_for_timeout(900)
+        shot(page, 'wizard-note')
+        act(page, 'closeNote', '#letter')
+        expect(page.locator('#letter')).to_be_hidden()
+        assert state(page)['local']['wizardNoteShown'] is True
+        # a second win: no note
+        home(page)
+        wizard_game(page, white='coral')
+        wmoves(page, 'e2e4', 'f7f6', 'd2d4', 'g7g5', 'd1h5')
+        expect(page.locator('#result h2').first).to_have_text('Coral wins by checkmate!')
+        page.wait_for_timeout(4000)
+        expect(page.locator('#letter')).to_be_hidden()
+
+    def note_editor():
+        home(page)
+        act(page, 'settings', '#s-home')
+        act(page, 'names', '#sheet')
+        expect(page.locator('#note-text')).to_have_value(re.compile('^' + re.escape(NOTE_START)))
+        page.fill('#note-text', 'Great year <b>kid</b>!')
+        page.fill('#note-from', 'Me')
+        act(page, 'previewNote', '#sheet')
+        expect(page.locator('#letter .words')).to_have_text('Great year <b>kid</b>!')
+        assert 'rot' not in (page.get_attribute('#letter', 'class') or '')
+        shots_all(page, 'wizard-note-preview')
+        act(page, 'closeNote', '#letter')
+        act(page, 'saveNames', '#sheet')
+        until(page, 'note saved', lambda: (family.get('settings/family') or {}).get('note', {}).get('from') == 'Me')
+        f = family.get('settings/family')
+        assert f['note']['text'] == 'Great year <b>kid</b>!' and f['names']['blue'] == 'Blue', f
+
+    def apart_both_devices():
+        actx, a, _ = new_page(browser, mock, 'wizard-blue', local=joined(mock, family, 'blue'))
+        bctx, b, _ = new_page(browser, mock, 'wizard-coral', local=joined(mock, family, 'coral'))
+        for c, p in ((actx, a), (bctx, b)):
+            p.on('console', lambda m: m.type == 'warning' and 'Wizard' in m.text and print('   ', m.text, flush=True))
+            c.add_init_script('window.__wizardStill = true')
+            p.evaluate('window.__wizardStill = true')
+        home(b)
+        wizard_game(a, where='apart')
+        act(b, 'join', '#banner')
+        expect(b.locator('#boardbox canvas')).to_have_count(1)
+        wmoves(a, 'e2e4')
+        expect(b.locator('#p-bot .badge')).to_have_text('Your move')
+        until(b, 'move seen', lambda: not b.evaluate('__wizardInfo().busy'))
+        wmoves(b, 'e7e5')
+        a.wait_for_timeout(2500)
+        shots_all(a, 'wizard-apart-blue')
+        shot(b, 'wizard-apart-coral')
+        actx.close()
+        bctx.close()
+
+    def no_webgl():
+        nctx, n, _ = new_page(browser, mock, 'wizard-broken', local=joined(mock, family, 'both'))
+        nctx.route('**/three.min.js', lambda r: r.fulfill(status=404, body='gone'))
+        before = len(errors)
+        if n.locator('#s-home:visible').count() == 0:
+            home(n)
+        open_sheet(n)
+        pick(n, 'where', 'table')
+        pick(n, 'skin', 'wizard')
+        act(n, 'start', '#sheet')
+        expect(n.locator('#toast')).to_have_text("The Wizard board couldn't start on this device, so this game uses the normal board.")
+        expect(n.locator('#boardbox .board')).to_have_count(1)
+        moves(n, 'e2e4')
+        assert piece(n, 'e4') == 'P'
+        del errors[before:]   # the deliberately missing file reports itself
+        nctx.close()
+
+    check('wizard: a classic game never loads three.js', classic_first)
+    check('wizard: same table, 3D board, taps move pieces', table_play)
+    check('wizard: capture swings and shatters', capture)
+    check('wizard: check brings lightning', check_and_thunder)
+    check('wizard: a new position mid-animation snaps cleanly', interrupted)
+    check('wizard: back to a classic game, 3D board freed', back_to_classic)
+    check('wizard: the New Year note after a coral win, once', note)
+    check('wizard: note editor and preview', note_editor)
+    check('wizard: apart, both devices show the 3D board', apart_both_devices)
+    check('wizard: no 3D on the device falls back with a message', no_webgl)
+    print('wizard numbers:', report, flush=True)
+    ctx.close()
+
+
 # ---------------------------------------------------------------- what gets published
 def public(browser):
     def words():
         banned = re.compile(r'\b(' + '|'.join(['jay' + 'den', 'd' + 'ad', 's' + 'on', 'fat' + 'her']) + r')\b', re.I)
         code = re.compile(r'\b[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}\b')
         files = [ROOT / f for f in PUBLISH] + sorted((ROOT / 'tests').glob('*.*'))
-        third = {'stockfish.js', 'stockfish-GPLv3.txt'}
+        third = {'stockfish.js', 'stockfish-GPLv3.txt', 'three.min.js', 'three-MIT.txt'}
         bad = []
         for f in files:
             assert f.exists(), f
@@ -786,7 +1011,7 @@ def public(browser):
                 if hit:
                     bad.append(f'{f.relative_to(ROOT)}:{n} {hit.group()}')
         assert not bad, bad
-        everything = ''.join((ROOT / f).read_text() for f in PUBLISH if f.endswith(('.html', '.js', '.json', '.webmanifest')) and f != 'stockfish.js')
+        everything = ''.join((ROOT / f).read_text() for f in PUBLISH if f.endswith(('.html', '.js', '.json', '.webmanifest')) and f not in ('stockfish.js', 'three.min.js'))
         for word in ['window.claude', 'claude-share', 'claude:search', 'ajchess', 'fonts.googleapis', 'cdn.']:
             assert word not in everything, word
         listed = set(re.findall(r"'\./([^']+)'", (ROOT / 'sw.js').read_text()))
@@ -798,8 +1023,8 @@ def public(browser):
 
 which = sys.argv[1] if len(sys.argv) > 1 else 'all'
 with sync_playwright() as p:
-    browser = p.chromium.launch()
-    for name, suite in [('public', public), ('gate', gate), ('table', table), ('apart', apart), ('offline', offline), ('lessons', lessons)]:
+    browser = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+    for name, suite in [('public', public), ('gate', gate), ('table', table), ('apart', apart), ('offline', offline), ('lessons', lessons), ('wizard', wizard)]:
         if which in (name, 'all'):
             suite(browser)
     browser.close()

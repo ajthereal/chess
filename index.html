@@ -259,6 +259,20 @@ textarea{width:100%;min-height:80px;border:0;border-radius:14px;padding:12px;bac
 #toast{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;background:var(--ink);color:#fff;border-radius:18px;padding:12px 18px;font-weight:800;max-width:min(420px,92%);text-align:center;pointer-events:none}
 #toast.rot{transform:translate(-50%,-50%) rotate(180deg)}
 #save{position:fixed;left:calc(8px + env(safe-area-inset-left));top:calc(8px + env(safe-area-inset-top));z-index:4;font-size:13px;font-weight:800;background:var(--paper);border-radius:12px;padding:3px 10px;max-width:calc(100% - 110px)}
+.wizload{display:flex;align-items:center;justify-content:center;width:100%;height:100%;background:#120c08;color:#f3d9a4;font:400 24px var(--big)}
+/* the New Year note: a letter by candlelight */
+#letter{position:fixed;inset:0;z-index:35;display:flex;align-items:center;justify-content:center;padding:24px calc(18px + env(safe-area-inset-right)) 24px calc(18px + env(safe-area-inset-left));background:radial-gradient(ellipse at 50% 45%,#5a3414e8 0%,#1d1008f4 58%,#0b0604fb 100%);overflow:hidden}
+#letter.rot{transform:rotate(180deg)}
+#letter .embers{position:absolute;inset:0;pointer-events:none}
+#letter .embers i{position:absolute;bottom:-12px;width:7px;height:7px;border-radius:50%;background:#ffd27a;box-shadow:0 0 12px 4px #ff9d3a99;opacity:0;animation:ember 6s linear infinite}
+@keyframes ember{0%{transform:translate(0,0);opacity:0}12%{opacity:.95}70%{opacity:.7}100%{transform:translate(var(--dx,0),-105vh);opacity:0}}
+#letter .sheet{position:relative;width:100%;max-width:540px;max-height:100%;overflow-y:auto;padding:30px 28px 24px;border-radius:10px 10px 14px 14px;color:#3d2410;background:radial-gradient(ellipse at 30% 18%,#fff7de 0%,#f3dfae 55%,#e0bd7c 100%);box-shadow:0 0 0 2px #b8874499,0 0 70px 12px #ffa94a55,inset 0 0 50px #a8742f55;display:flex;flex-direction:column;gap:14px;animation:unfold .8s ease-out both;touch-action:pan-y}
+@keyframes unfold{from{transform:translateY(28px) scale(.94);opacity:0}}
+#letter .for{font:400 30px/1.1 var(--big);color:#8a3f12;padding-right:56px}
+#letter .words{font:600 20px/1.55 var(--text);white-space:pre-line;-webkit-user-select:text;user-select:text}
+#letter .sig{font:400 28px var(--big);text-align:right;color:#8a3f12}
+#letter .seal{position:absolute;right:20px;top:16px;width:46px;height:46px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#e0573f,#8e1f12);color:#ffd9a0;display:flex;align-items:center;justify-content:center;font-size:22px;box-shadow:0 2px 6px #0006}
+#letter button{align-self:center;min-width:160px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -296,6 +310,7 @@ textarea{width:100%;min-height:80px;border:0;border-radius:14px;padding:12px;bac
 <div id="result" hidden></div>
 <canvas id="confetti" hidden></canvas>
 <div id="sheet" hidden></div>
+<div id="letter" hidden></div>
 <div id="toast" role="status" hidden></div>
 
 <script src="./pieces.js"></script>
@@ -344,7 +359,7 @@ const allGames = () => store.list('games').filter(validGame).sort((a, b) => b.st
 const finished = () => allGames().filter(g => g.result);
 const practice = () => store.list('practice');
 
-const DEFAULTS = { v: 1, mode: 'table', tc: { min: 10, inc: 0, extra: 0 }, apartTc: { min: 0, inc: 0, extra: 0 }, flip: true, sound: true };
+const DEFAULTS = { v: 1, mode: 'table', tc: { min: 10, inc: 0, extra: 0 }, apartTc: { min: 0, inc: 0, extra: 0 }, flip: true, sound: true, skin: 'classic' };
 const settings = () => Object.assign({}, DEFAULTS, store.get('settings/main'));
 const saveSettings = patch => store.set('settings/main', Object.assign(settings(), patch, { updatedAt: Date.now() }), { delay: 1500 });
 /* ---------- the two sides ---------- */
@@ -411,11 +426,12 @@ function unlockAudio() {
     if (audio.state === 'suspended') audio.resume();
   } catch (e) { audio = null; }
 }
-function sound(kind) {
+function sound(kind, delay) {
   if (!audio || !settings().sound) return;
+  if (kind === 'thunder' || kind === 'shatter') { try { (kind === 'thunder' ? thunder : shatter)(audio.currentTime + (delay || 0)); } catch (e) { console.warn(e); } return; }
   const notes = { move: [[320, 0, .07]], capture: [[220, 0, .08], [150, .05, .1]], check: [[620, 0, .1], [830, .1, .14]], win: [[523, 0, .14], [659, .13, .14], [784, .26, .14], [1047, .39, .35]] }[kind] || [];
   for (const [freq, at, length] of notes) {
-    const osc = audio.createOscillator(), gain = audio.createGain(), t = audio.currentTime + at;
+    const osc = audio.createOscillator(), gain = audio.createGain(), t = audio.currentTime + at + (delay || 0);
     osc.type = kind === 'capture' ? 'square' : 'triangle';
     osc.frequency.value = freq;
     gain.gain.setValueAtTime(kind === 'capture' ? .08 : .18, t);
@@ -423,6 +439,52 @@ function sound(kind) {
     osc.connect(gain).connect(audio.destination);
     osc.start(t); osc.stop(t + length);
   }
+}
+/* white noise through a filter, for the Wizard board's thunder and breaking stone */
+function noise(seconds, type, freq, t) {
+  const buffer = audio.createBuffer(1, Math.ceil(audio.sampleRate * seconds), audio.sampleRate), data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  const src = audio.createBufferSource(), filter = audio.createBiquadFilter(), gain = audio.createGain();
+  src.buffer = buffer;
+  filter.type = type;
+  filter.frequency.setValueAtTime(freq, t);
+  src.connect(filter).connect(gain).connect(audio.destination);
+  src.start(t); src.stop(t + seconds);
+  return { filter, gain: gain.gain };
+}
+function thunder(t) {
+  const crack = noise(.3, 'highpass', 1500, t);
+  crack.gain.setValueAtTime(.32, t);
+  crack.gain.exponentialRampToValueAtTime(.001, t + .25);
+  const roll = noise(1.7, 'lowpass', 480, t);
+  roll.filter.frequency.exponentialRampToValueAtTime(70, t + 1.6);
+  roll.filter.Q.value = .8;
+  roll.gain.setValueAtTime(.0001, t);
+  roll.gain.linearRampToValueAtTime(.9, t + .07);
+  roll.gain.linearRampToValueAtTime(.55, t + .4);
+  roll.gain.linearRampToValueAtTime(.7, t + .6);
+  roll.gain.exponentialRampToValueAtTime(.001, t + 1.65);
+}
+function shatter(t) {
+  const burst = noise(.2, 'bandpass', 3800, t);
+  burst.filter.Q.value = .6;
+  burst.gain.setValueAtTime(.4, t);
+  burst.gain.exponentialRampToValueAtTime(.001, t + .18);
+  const osc = audio.createOscillator(), gain = audio.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(1400, t);
+  osc.frequency.exponentialRampToValueAtTime(240, t + .38);
+  gain.gain.setValueAtTime(.13, t);
+  gain.gain.exponentialRampToValueAtTime(.001, t + .4);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(t); osc.stop(t + .4);
+}
+/* the sound of a move; the Wizard board has its own for captures and checks */
+function moveSound(g, h) {
+  if (g.skin !== 'wizard') { sound(h.check ? 'check' : h.cap ? 'capture' : 'move'); return; }
+  if (h.cap) sound('shatter', .7);
+  if (h.check) sound('thunder', h.cap ? .75 : 0);
+  if (!h.cap && !h.check) sound('move', .42);
 }
 let wakeLock = null;
 async function keepAwake() {
@@ -738,7 +800,7 @@ function openNewSheet() {
   const last = allGames()[0];
   form = {
     where: device === 'both' ? 'table' : isPlayer(device) && dbState === 'on' ? 'apart' : s.mode, white: last ? rival(last.white) : 'blue', who: me(),
-    tc: Object.assign({}, s.tc), apartTc: Object.assign({}, s.apartTc), flip: s.flip, sound: s.sound
+    tc: Object.assign({}, s.tc), apartTc: Object.assign({}, s.apartTc), flip: s.flip, sound: s.sound, skin: s.skin === 'wizard' ? 'wizard' : 'classic'
   };
   drawNewSheet();
 }
@@ -756,6 +818,7 @@ function drawNewSheet() {
     ${why ? `<p class="small">${why}</p>` : ''}
     ${apart ? `<div class="label">Who is on this device?</div>${seg('who', PLAYERS.map(p => [p, NAMES[p]]), form.who, true)}` : ''}
     <div class="label">Who plays White?</div>${seg('white', PLAYERS.map(p => [p, NAMES[p]]), form.white, true)}
+    <div class="label">Board</div>${seg('skin', [['classic', 'Classic'], ['wizard', 'Wizard 3D']], form.skin)}
     <div class="label">Clock, in minutes</div>${seg('min', [[0, 'No clock'], [5, '5'], [10, '10'], [15, '15'], [30, '30']], tc.min)}
     ${tc.min ? `<div class="label">Seconds added after each move</div>${seg('inc', [[0, '0'], [5, '5'], [10, '10']], tc.inc)}
     <div class="label">Give ${NAMES[helped()]} more time</div>${seg('extra', [[0, 'Same'], [2, '+2 min'], [5, '+5 min'], [10, '+10 min']], tc.extra)}` : ''}
@@ -789,6 +852,7 @@ function startGame(o) {
     v: 1, mode: o.mode, startedAt: now, endedAt: null, updatedAt: now, white: o.white, moves: [], result: null, how: null,
     tc: copy(tc), clock: { blue: base, coral: base }, plies: 0, note: '', review: null, lesson: null
   };
+  if (o.skin === 'wizard') g.skin = 'wizard';
   if (tc.min) g.clock[helped()] += tc.extra * 60000;
   const id = newId();
   if (o.mode === 'apart') {
@@ -802,8 +866,8 @@ function startGame(o) {
 function startFromForm() {
   const apart = form.where === 'apart';
   if (apart) setSide(form.who);
-  saveSettings({ mode: form.where, tc: form.tc, apartTc: form.apartTc, flip: form.flip, sound: form.sound });
-  const o = { mode: form.where, white: form.white, tc: apart ? form.apartTc : form.tc };
+  saveSettings({ mode: form.where, tc: form.tc, apartTc: form.apartTc, flip: form.flip, sound: form.sound, skin: form.skin });
+  const o = { mode: form.where, white: form.white, tc: apart ? form.apartTc : form.tc, skin: form.skin };
   closeSheet();
   startGame(o);
 }
@@ -894,7 +958,7 @@ function play(uci) {
   selected = -1;
   saveGame(next, fields, base, g.mode === 'table' && !end ? 1500 : 0);
   const h = replayOf(next.moves).hist[next.moves.length - 1];
-  sound(h.check ? 'check' : h.cap ? 'capture' : 'move');
+  moveSound(g, h);
   renderPlay(lastAnimation(replayOf(next.moves)));
   if (end) gameEnded(Object.assign({}, next, { id: g.id }));
 }
@@ -917,6 +981,13 @@ function gameEnded(g) {
   seenState = snapshotOf(g);
   sound('win');
   showResult(g);
+  if (g.skin === 'wizard' && g.result === 'coral' && !store.local('wizardNoteShown') && (g.mode === 'table' || me() === 'coral')) {
+    setTimeout(() => {
+      if (store.local('wizardNoteShown')) return;
+      store.setLocal('wizardNoteShown', true);
+      showNote(noteOf(), g.mode === 'table');
+    }, 2500);
+  }
   setTimeout(() => startAnalysis(g.id, true), 3000);
 }
 function undo() {
@@ -956,6 +1027,7 @@ function commitPause() {
 }
 function leavePlay() {
   commitPause();
+  if (playBoard && playBoard.dispose) dropBoard();
   $('result').hidden = true;
   stopConfetti();
   rt = null;
@@ -1012,7 +1084,7 @@ function askPromotion(g, moves) {
 /* ---------- play: drawing ---------- */
 function fit() {
   const root = $('s-play'), g = playGame();
-  if (!g || !playBoard) return;
+  if (!g) return;
   const w = innerWidth, h = root.clientHeight, land = w > h, apart = g.mode === 'apart';
   root.classList.toggle('land', land);
   root.classList.toggle('apart', apart);
@@ -1075,16 +1147,61 @@ function panelHTML(g, p, replay, compact, rotated, wide) {
   }
   return html + '</div>' + (wide ? movesList : '');
 }
+/* ---------- the Wizard board: three.js, loaded only when a Wizard game opens ---------- */
+let WizardBoard = null, wizardLoading = null, wizardOff = false, wizardLosses = 0;
+const WIZARD_FAIL = "The Wizard board couldn't start on this device, so this game uses the normal board.";
+function wizardFailed(e) {
+  if (e) console.warn('Wizard board:', e && e.message ? e.message : e);
+  wizardOff = true;
+  toast(WIZARD_FAIL);
+}
+function loadWizard() {
+  if (wizardLoading) return;
+  wizardLoading = import('./wizard.js')
+    .then(m => { WizardBoard = m.WizardBoard; }, e => wizardFailed(e))
+    .then(() => { if (view.name === 'play') renderPlay(); });
+}
+function dropBoard() {
+  const old = playBoard;
+  playBoard = null;
+  if (old && old.dispose) { try { old.dispose(); } catch (e) { console.warn(e); } }
+  $('boardbox').innerHTML = '';
+}
+/* the board for this game: classic, or the Wizard board when the game asks for it and this device can draw it */
+function boardFor(g) {
+  const handlers = { down: pressSquare, drop: (from, to) => { selected = from; return tryMove(from, to); } };
+  if (g.skin === 'wizard' && !wizardOff) {
+    if (WizardBoard && playBoard instanceof WizardBoard) return playBoard;
+    if (!WizardBoard) {
+      loadWizard();
+      if (playBoard || !$('boardbox').querySelector('.wizload')) { dropBoard(); $('boardbox').innerHTML = '<div class="wizload">Lighting the candles</div>'; }
+      if (!wizardOff) return null;
+    } else {
+      dropBoard();
+      try {
+        playBoard = new WizardBoard($('boardbox'), Object.assign({ lost: wizardLost }, handlers));
+        return playBoard;
+      } catch (e) { dropBoard(); wizardFailed(e); }
+    }
+  }
+  if (playBoard instanceof Board) return playBoard;
+  dropBoard();
+  playBoard = new Board($('boardbox'), handlers);
+  return playBoard;
+}
+/* the device took the 3D drawing away (iPads do this in the background): build it again once, then give up */
+function wizardLost() {
+  setTimeout(() => {
+    dropBoard();
+    if (++wizardLosses > 1) wizardFailed();
+    if (view.name === 'play') renderPlay();
+  }, 0);
+}
 function renderPlay(animate) {
   const g = playGame();
   if (!g) { if (view.name === 'play') go('home'); return; }
   syncClock(g);
-  if (!playBoard) {
-    playBoard = new Board($('boardbox'), {
-      down: pressSquare,
-      drop: (from, to) => { selected = from; return tryMove(from, to); }
-    });
-  }
+  const board = boardFor(g);
   const replay = replayOf(g.moves), state = replay.state, apart = g.mode === 'apart';
   const bottom = apart ? me() : 'blue', top = rival(bottom);
   fit();
@@ -1092,8 +1209,9 @@ function renderPlay(animate) {
   const last = replay.hist[replay.hist.length - 1];
   const check = C.inCheck(state) ? C.kingSquare(state.b, state.t) : -1;
   const flipBoard = colourOf(g, bottom) === 'b';
-  playBoard.draw(state, {
+  if (board) board.draw(state, {
     flip: flipBoard,
+    table: !apart,
     team: c => TEAM[playerOf(g, c)],
     turned: c => !apart && settings().flip && playerOf(g, c) === 'coral',
     last: last ? [last.from, last.to] : null,
@@ -1204,7 +1322,7 @@ function incoming() {
     const replay = replayOf(g.moves), h = replay.hist[replay.hist.length - 1];
     if (h && moves.startsWith(old.moves) && g.moves.length === (old.moves ? old.moves.split(' ').length : 0) + 1) {
       animate = lastAnimation(replay);
-      sound(h.check ? 'check' : h.cap ? 'capture' : 'move');
+      moveSound(g, h);
       justSent = false;
     }
   }
@@ -1277,6 +1395,27 @@ function convert(id, mode) {
   openPlay(id);
 }
 
+/* ---------- the New Year note ---------- */
+const NOTE_TEXT = "Happy New Year! Playing chess with you is one of my favourite things. Win or lose, I'm proud of how you think, how you keep trying and how kind you are. Here's to many more games together this year.";
+function noteOf() {
+  const n = (store.get('settings/family') || {}).note || {};
+  return {
+    text: typeof n.text === 'string' && n.text.trim() ? n.text.slice(0, 400) : NOTE_TEXT,
+    from: typeof n.from === 'string' && n.from.trim() ? n.from.trim().slice(0, 20) : NAMES.blue
+  };
+}
+function showNote(n, rotated) {
+  const embers = Array.from({ length: 22 }, (_, i) =>
+    `<i style="left:${(i * 37 + 5) % 100}%;animation-delay:${-((i * 1.37) % 6).toFixed(2)}s;animation-duration:${5 + (i * 7) % 5}s;--dx:${(i % 5 - 2) * 22}px"></i>`).join('');
+  const el = $('letter');
+  el.innerHTML = `<div class="embers">${embers}</div><div class="sheet" role="dialog" aria-modal="true" aria-label="A note">
+    <div class="seal" aria-hidden="true">✦</div><p class="for">For ${esc(NAMES.coral)}</p><p class="words">${esc(n.text)}</p>
+    <p class="sig">— ${esc(n.from)}</p><button class="yellow" data-act="closeNote">Close</button></div>`;
+  el.className = rotated ? 'rot' : '';
+  el.hidden = false;
+}
+const closeNote = () => { $('letter').hidden = true; $('letter').innerHTML = ''; };
+
 /* ---------- names, this device, family code ---------- */
 const NO_APART = 'Playing apart needs the family code on this device. Add it from the menu.';
 const seats = () => [...PLAYERS.map(p => [p, NAMES[p]]), ['both', 'Both, we share it']];
@@ -1287,11 +1426,11 @@ function openSettings() {
     <button data-act="whoPlays">This device: ${isPlayer(device) ? NAMES[device] : device === 'both' ? 'shared' : 'not chosen'}. Change</button>
     ${familyCode ? '<button data-act="copyLink">Show and copy the family link</button>' : '<button data-act="addCode">Add a family code</button>'}
     ${inGame ? '' : `<button data-act="soundSettings">Sound: ${settings().sound ? 'on' : 'off'}</button>`}
-    <p class="small">Licences: the move checker is <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish.js</a> (<a href="./licenses/stockfish-GPLv3.txt" target="_blank" rel="noopener">GPL v3</a>). Fonts are under the <a href="./licenses/fonts-OFL.txt" target="_blank" rel="noopener">SIL Open Font Licence</a>.</p>
+    <p class="small">Licences: the move checker is <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish.js</a> (<a href="./licenses/stockfish-GPLv3.txt" target="_blank" rel="noopener">GPL v3</a>). Fonts are under the <a href="./licenses/fonts-OFL.txt" target="_blank" rel="noopener">SIL Open Font Licence</a>. The Wizard board uses three.js (<a href="./licenses/three-MIT.txt" target="_blank" rel="noopener">MIT</a>).</p>
     <button class="yellow" data-act="close">${inGame ? 'Back to the game' : 'Done'}</button>`);
 }
 function openNames() {
-  const f = family();
+  const f = family(), note = noteOf();
   const seg = (key, options, current) => `<div class="seg">${options.map(([v, label]) =>
     `<button data-act="choose" data-key="${key}" data-value="${v}" aria-pressed="${v === current}">${label}</button>`).join('')}</div>`;
   const row = p => `<label class="label" for="name-${p}">${p === 'blue' ? 'Blue' : 'Coral'} side</label>
@@ -1300,6 +1439,13 @@ function openNames() {
   openSheet('names', `<h2>Names</h2>${row('coral')}${row('blue')}
     <div class="label">Who usually wins? The other side can get extra time.</div>
     ${seg('usual', [['coral', f.names.coral], ['blue', f.names.blue], ['', 'Neither']], f.usualWinner || '')}
+    <div class="label">New Year note</div>
+    <p class="small">Shows once on a device, after ${f.names.coral} wins a game on the Wizard board.</p>
+    <label class="label" for="note-text">Message</label>
+    <textarea id="note-text" maxlength="400" style="background:var(--paper)">${esc(note.text)}</textarea>
+    <label class="label" for="note-from">Signed</label>
+    <input class="field-in" id="note-from" maxlength="20" value="${esc(note.from)}" autocomplete="off">
+    <button data-act="previewNote">Preview the note</button>
     <button class="yellow" data-act="saveNames">Save</button><button data-act="close">Cancel</button>`);
 }
 function choose(button) {
@@ -1307,11 +1453,14 @@ function choose(button) {
 }
 function saveNames() {
   const chosen = key => { const b = document.querySelector(`#sheet [data-key="${key}"][aria-pressed="true"]`); return b ? b.dataset.value : ''; };
-  store.set('settings/family', {
+  const text = $('note-text').value.slice(0, 400), from = $('note-from').value.trim().slice(0, 20);
+  store.set('settings/family', Object.assign({}, store.get('settings/family'), {
     names: { blue: cleanName($('name-blue').value, 'Blue'), coral: cleanName($('name-coral').value, 'Coral') },
     level: { blue: chosen('level-blue'), coral: chosen('level-coral') },
-    usualWinner: chosen('usual') || null, updatedAt: Date.now()
-  });
+    usualWinner: chosen('usual') || null,
+    note: { text: text.trim() === NOTE_TEXT ? '' : text, from: from === NAMES.blue ? '' : from },
+    updatedAt: Date.now()
+  }));
   closeSheet();
   refresh();
 }
@@ -1904,6 +2053,11 @@ const actions = {
   iam: b => { setSide(b.dataset.p); closeSheet(); const then = afterDevice; afterDevice = null; if (then) then(); refresh(); },
   settings: openSettings,
   names: openNames, choose, saveNames,
+  previewNote: () => {
+    const text = $('note-text').value.slice(0, 400), from = $('note-from').value.trim().slice(0, 20);
+    showNote({ text: text.trim() ? text : NOTE_TEXT, from: from || NAMES.blue }, false);
+  },
+  closeNote,
   whoPlays: () => openSheet('who', `<h2>Who plays on this device?</h2>${seats().map(([p, label]) => `<button data-act="seat" data-p="${p}">${label}</button>`).join('')}<button data-act="close">Cancel</button>`),
   seat: b => {
     setSide(b.dataset.p);
@@ -1954,7 +2108,7 @@ const actions = {
     /* apart: if the other device already started the rematch, join that one */
     const already = g.mode === 'apart' && allGames().find(x => x.mode === 'apart' && !x.result && x.startedAt > g.startedAt);
     if (already) { join(already.id); return; }
-    startGame({ mode: g.mode, white: rival(g.white), tc: g.tc });
+    startGame({ mode: g.mode, white: rival(g.white), tc: g.tc, skin: g.skin });
   },
   filter: b => { view.filter = b.dataset.filter; renderPage(); },
   review: b => go('review', { id: b.dataset.id || view.id }),
@@ -1984,7 +2138,8 @@ document.addEventListener('click', e => {
   if (run) run(b);
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !$('sheet').hidden) closeSheet();
+  if (e.key === 'Escape' && !$('letter').hidden) closeNote();
+  else if (e.key === 'Escape' && !$('sheet').hidden) closeSheet();
   if (e.key === 'Enter' && e.target.id === 'code') submitCode(e.target.value);
   if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('sq')) e.preventDefault();
 });
