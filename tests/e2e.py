@@ -847,7 +847,7 @@ def wizard(browser):
         wtap(page, 'd5')
         page.wait_for_timeout(200)
         assert page.evaluate('__wizardInfo().busy'), 'the capture animates'
-        page.wait_for_timeout(3600)            # slowed down: the swing and the shatter
+        page.wait_for_timeout(5200)            # slowed down: the blow lands and the statue breaks
         report['fps while animating'] = page.evaluate('window.__wizardFps')
         shot(page, 'wizard-capture')
         page.evaluate('window.__wizardSlow = 1')
