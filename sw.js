@@ -1,5 +1,5 @@
 /* Offline copy. Change VERSION whenever any published file changes. */
-const VERSION = 'v2';
+const VERSION = 'v3';
 const PREFIX = 'duelchess-';
 const CACHE = PREFIX + VERSION;
 /* asked from the network first, so an update shows on the next open */

@@ -1,4 +1,4 @@
-"""python3 tests/e2e.py [gate|table|apart|offline|lessons|public|wizard|all]"""
+"""python3 tests/e2e.py [gate|table|apart|offline|lessons|public|wizard|computer|all]"""
 import os, faulthandler, json, re, shutil, sys, tempfile, traceback
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
@@ -994,6 +994,206 @@ def wizard(browser):
     ctx.close()
 
 
+# ---------------------------------------------------------------- against the computer
+BLACK_HOME = ' '.join(sorted(f + r for f in 'abcdefgh' for r in '78'))
+
+
+def black_squares(page):
+    return page.evaluate("[...document.querySelectorAll('#boardbox .pc:not(.pop)')].filter(e => e.dataset.piece === e.dataset.piece.toLowerCase()).map(e => e.dataset.sq).sort().join(' ')")
+
+
+def computer_game(page, human='blue', colour='white', level='beginner', skin='classic'):
+    if page.locator('#s-home:visible').count() == 0:
+        home(page)
+    open_sheet(page)
+    pick(page, 'where', 'computer')
+    pick(page, 'human', human)
+    pick(page, 'colour', colour)
+    pick(page, 'level', level)
+    pick(page, 'skin', skin)
+    act(page, 'start', '#sheet')
+
+
+def computer_replied(page, level='Beginner', timeout=30000):
+    """the computer has moved and it is the human's turn again"""
+    expect(page.locator('#p-top .badge')).to_have_count(0, timeout=timeout)
+    expect(page.locator('#p-bot .lastmove')).to_contain_text(f'Computer \u00b7 {level}:', timeout=timeout)
+    expect(page.locator('#p-bot .badge')).to_have_text('Your move')
+
+
+def computer(browser):
+    mock = server.Server()
+    family = mock.family()
+    ctx, page, _ = new_page(browser, mock, 'computer', local=joined(mock, family, 'both'))
+
+    def sheet():
+        open_sheet(page)
+        pick(page, 'where', 'computer')
+        expect(page.locator('#sheet [data-key="where"][data-value="computer"]')).to_have_attribute('aria-pressed', 'true')
+        expect(page.locator('#sheet')).to_contain_text('Who is playing?')
+        expect(page.locator('#sheet')).to_contain_text('Your colour')
+        expect(page.locator('#sheet [data-key="level"]')).to_have_count(5)
+        expect(page.locator('#sheet [data-key="human"]')).to_have_count(2)
+        expect(page.locator('#sheet [data-key="human"][data-value="blue"]')).to_have_attribute('aria-pressed', 'true')
+        for key in ('min', 'inc', 'extra', 'flip', 'white'):
+            expect(page.locator(f'#sheet [data-key="{key}"]')).to_have_count(0)
+        expect(page.locator('#sheet [data-key="skin"]')).to_have_count(2)
+        expect(page.locator('#sheet [data-key="sound"]')).to_have_count(2)
+        # each player keeps a level of their own
+        pick(page, 'human', 'coral')
+        pick(page, 'level', 'easy')
+        pick(page, 'human', 'blue')
+        expect(page.locator('#sheet [data-key="level"][data-value="beginner"]')).to_have_attribute('aria-pressed', 'true')
+        pick(page, 'human', 'coral')
+        expect(page.locator('#sheet [data-key="level"][data-value="easy"]')).to_have_attribute('aria-pressed', 'true')
+        pick(page, 'human', 'blue')
+        shots_all(page, 'newgame-computer')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        assert page.evaluate('[...document.querySelectorAll("#sheet .seg button")].every(b => b.scrollWidth <= b.clientWidth)'), 'a choice overflows its pill'
+        page.set_viewport_size({'width': 820, 'height': 1180})
+        act(page, 'close', '#sheet')
+
+    def play_and_reply():
+        computer_game(page)
+        expect(page.locator('#p-top .pname')).to_have_text('Computer \u00b7 Beginner')
+        expect(page.locator('#p-bot .pname')).to_have_text('Blue')
+        assert 'rot' not in page.get_attribute('#p-top', 'class'), 'the computer panel is not turned'
+        assert page.locator('#boardbox .pc.turned').count() == 0
+        y = lambda name: page.locator(f'#boardbox .sq[data-sq="{sq(name)}"]').bounding_box()['y']
+        assert y('e2') > y('e7'), 'the board faces the human'
+        g = page.evaluate("JSON.parse(localStorage.getItem('duelchess1')).local.draft")
+        assert g['mode'] == 'computer' and g['bot'] == {'side': 'coral', 'level': 'beginner'} and g['tc']['min'] == 0, g
+        moves(page, 'e2e4')
+        expect(page.locator('#p-top .badge')).to_have_text('Thinking\u2026')
+        tap(page, 'd2')
+        expect(page.locator('#toast')).to_have_text('The computer is thinking')
+        shot(page, 'computer-thinking')
+        computer_replied(page)
+        assert piece(page, 'e4') == 'P'
+        assert black_squares(page) != BLACK_HOME, 'a black piece moved'
+        page.wait_for_timeout(1200)
+        assert black_squares(page).count(' ') == 15, 'one reply, no second move'
+        shots_all(page, 'computer-play')
+
+    def undo_to_my_turn():
+        act(page, 'undo', '#s-play')
+        assert piece(page, 'e2') == 'P' and not piece(page, 'e4')
+        assert black_squares(page) == BLACK_HOME, 'the reply was taken back too'
+        expect(page.locator('#p-bot .badge')).to_have_text('Your move')
+        page.wait_for_timeout(1500)
+        expect(page.locator('#p-top .badge')).to_have_count(0)
+        assert black_squares(page) == BLACK_HOME, 'no thinking on the human turn'
+        expect(page.locator('#s-play [data-act="undo"]')).to_be_disabled()
+
+    def resign_and_record():
+        moves(page, 'd2d4')
+        computer_replied(page)
+        act(page, 'menu', '#s-play')
+        expect(page.locator('#sheet [data-do="draw"], #sheet [data-act="offerDraw"], #sheet [data-act="toApart"], #sheet [data-act="flip"]')).to_have_count(0)
+        act(page, 'close', '#sheet')
+        resign(page, 'blue')
+        expect(page.locator('#result h2')).to_have_text('Computer \u00b7 Beginner wins by resignation!')
+        expect(page.locator('#result p')).to_contain_text('You resigned')
+        expect(page.locator('#result .rhalf')).to_have_count(1)
+        page.wait_for_timeout(2700)
+        shots_all(page, 'computer-result')
+        act(page, 'home', '#result')
+        expect(page.locator('#scoreBlue')).to_have_text('0')
+        expect(page.locator('#scoreCoral')).to_have_text('0')
+        expect(page.locator('#draws')).to_have_text('')
+        act(page, 'games', '#s-home')
+        expect(page.locator('.gamerow')).to_have_count(1)
+        expect(page.locator('.gamerow')).to_contain_text('vs Computer')
+        expect(page.locator('.gamerow')).to_contain_text('Computer \u00b7 Beginner won by resignation')
+        expect(page.locator('#botRecord')).to_have_text('Against the computer: Blue won 0 of 1.')
+        shots_all(page, 'computer-games')
+        page.click('[data-filter="coral"]')
+        expect(page.locator('.gamerow')).to_have_count(0)
+        page.click('[data-filter="computer"]')
+        expect(page.locator('.gamerow')).to_have_count(1)
+        page.click('.gamerow')
+        expect(page.locator('#s-page')).to_contain_text('Blue White, Computer \u00b7 Beginner Black')
+        until(page, 'saved to the server', lambda: any(d.get('mode') == 'computer' and d['result'] == 'coral' for d in family.games().values()))
+
+    def black_goes_second_and_rematch():
+        computer_game(page, human='coral', colour='black', level='easy')
+        computer_replied(page, 'Easy')
+        y = lambda name: page.locator(f'#boardbox .sq[data-sq="{sq(name)}"]').bounding_box()['y']
+        assert y('e7') > y('e2'), 'Black at the bottom'
+        expect(page.locator('#p-bot .pname')).to_have_text('Coral')
+        expect(page.locator('#s-play [data-act="undo"]')).to_be_disabled()
+        moves(page, 'e7e5')
+        expect(page.locator('#p-top .badge')).to_have_text('Thinking\u2026')
+        computer_replied(page, 'Easy')
+        expect(page.locator('#s-play [data-act="undo"]')).to_be_enabled()
+        resign(page, 'coral')
+        expect(page.locator('#result h2')).to_have_text('Computer \u00b7 Easy wins by resignation!')
+        act(page, 'rematch', '#result')
+        expect(page.locator('#p-top .pname')).to_have_text('Computer \u00b7 Easy')
+        g = page.evaluate("JSON.parse(localStorage.getItem('duelchess1')).local.draft")
+        assert g['white'] == 'coral' and g['bot'] == {'side': 'blue', 'level': 'easy'}, g
+        expect(page.locator('#p-bot .badge')).to_have_text('Your move')
+        assert black_squares(page) == BLACK_HOME
+        home(page)
+        act(page, 'games', '#s-home')
+        expect(page.locator('#botRecord')).to_have_text('Against the computer: Coral won 0 of 1, Blue won 0 of 1.')
+
+    def engine_fails_then_resumes():
+        fctx, f, _ = new_page(browser, mock, 'computer-noengine', local=joined(mock, mock.family(), 'both'))
+        fctx.route('**/stockfish.js', lambda r: r.fulfill(content_type='application/javascript', body='throw new Error("no engine")'))
+        before = len(errors)
+        computer_game(f)
+        moves(f, 'e2e4')
+        expect(f.locator('#p-top')).to_contain_text("The computer couldn't think of a move. Tap Try again.", timeout=40000)
+        expect(f.locator('#p-top [data-act="botRetry"]')).to_be_visible()
+        shots_all(f, 'computer-failed')
+        f.wait_for_timeout(2200)
+        home(f)
+        expect(f.locator('#bPlay')).to_have_text('Continue game')
+        act(f, 'play', '#s-home')
+        assert piece(f, 'e4') == 'P'
+        expect(f.locator('#p-top')).to_contain_text("The computer couldn't think of a move.", timeout=40000)
+        fctx.unroute('**/stockfish.js')
+        act(f, 'botRetry', '#s-play')
+        expect(f.locator('#p-top .badge')).to_have_text('Thinking\u2026')
+        computer_replied(f)
+        del errors[before:]   # the deliberately broken worker reports itself
+        fctx.close()
+
+    def wizard_smoke():
+        wctx, w, _ = new_page(browser, mock, 'computer-wizard', local=joined(mock, family, 'both'))
+        wctx.add_init_script('window.__wizardStill = true')
+        w.evaluate('window.__wizardStill = true')
+        before = len(errors)
+        computer_game(w, skin='wizard')
+        w.wait_for_function('!!document.querySelector("#boardbox canvas, #boardbox .board")', polling=100, timeout=30000)
+        assert w.locator('#boardbox canvas').count() == 1, 'no 3D board: ' + w.inner_text('#toast')
+        w.wait_for_function('typeof window.__wizardSquareXY === "function"', polling=100)
+        assert 'rot' not in w.get_attribute('#p-top', 'class')
+        wmoves(w, 'e2e4')
+        computer_replied(w)
+        until(w, 'animation over', lambda: not w.evaluate('__wizardInfo().busy'), 30)
+        assert w.evaluate('__wizardInfo().pieces') == 32
+        shots_all(w, 'computer-wizard')
+        # the computer (coral's slot) wins a Wizard game: the New Year note is only for games between the two players
+        resign(w, 'blue')
+        expect(w.locator('#result h2')).to_have_text('Computer \u00b7 Beginner wins by resignation!')
+        w.wait_for_timeout(3500)
+        expect(w.locator('#letter')).to_be_hidden()
+        assert not state(w)['local'].get('wizardNoteShown')
+        assert len(errors) == before, errors[before:]
+        wctx.close()
+
+    check('computer: new game sheet', sheet)
+    check('computer: Beginner as White, thinking, reply', play_and_reply)
+    check('computer: undo takes back the reply too', undo_to_my_turn)
+    check('computer: resign, not counted between the two, vs Computer in the list', resign_and_record)
+    check('computer: as Black it moves first; rematch swaps colours', black_goes_second_and_rematch)
+    check('computer: engine fails with Try again, resumes after reload', engine_fails_then_resumes)
+    check('computer: Wizard board, no New Year note', wizard_smoke)
+    ctx.close()
+
+
 # ---------------------------------------------------------------- what gets published
 def public(browser):
     def words():
@@ -1024,7 +1224,7 @@ def public(browser):
 which = sys.argv[1] if len(sys.argv) > 1 else 'all'
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
-    for name, suite in [('public', public), ('gate', gate), ('table', table), ('apart', apart), ('offline', offline), ('lessons', lessons), ('wizard', wizard)]:
+    for name, suite in [('public', public), ('gate', gate), ('table', table), ('apart', apart), ('offline', offline), ('lessons', lessons), ('wizard', wizard), ('computer', computer)]:
         if which in (name, 'all'):
             suite(browser)
     browser.close()

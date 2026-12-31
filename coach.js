@@ -469,12 +469,85 @@
     return m.theme === 'missed-mate' && m.best.san.endsWith('#') ? -1 : order.indexOf(m.theme);
   }
 
+  /* ---------- the computer opponent ---------- */
+
+  /* Stockfish's own Skill Level 0 is still far too strong for a beginner, so the two easy levels also
+     play a random legal move now and then, and otherwise pick among the engine's top lines.
+     The other levels play the engine's own move, weakened by its Skill Level. */
+  const LEVELS = {
+    beginner: { name: 'Beginner', about: 'Makes lots of mistakes. Good for learning the moves.', depth: 1, movetime: 1000, skill: 0, multipv: 3, randomChance: 0.38, weights: [1, 1, 1], minThinkMs: 900 },
+    easy: { name: 'Easy', about: 'Takes free pieces, but still slips up.', depth: 2, movetime: 1000, skill: 0, multipv: 3, randomChance: 0.15, weights: [3, 2, 1], minThinkMs: 800 },
+    medium: { name: 'Medium', about: 'Plays like a friendly club player.', depth: 8, movetime: 400, skill: 6, multipv: 1, randomChance: 0, weights: null, minThinkMs: 700 },
+    hard: { name: 'Hard', about: 'Strong. Punishes loose pieces.', depth: 14, movetime: 700, skill: 15, multipv: 1, randomChance: 0, weights: null, minThinkMs: 600 },
+    expert: { name: 'Expert', about: 'Full strength. Very hard to beat.', depth: 30, movetime: 1000, skill: 20, multipv: 1, randomChance: 0, weights: null, minThinkMs: 600 }
+  };
+  const LEVEL_IDS = Object.keys(LEVELS);
+
+  /* The computer's move. lines: engine lines [{pv}], legal: the legal moves (UCI), rand: () => [0,1),
+     best: the engine's own bestmove. Always a legal move, or null when there is none. */
+  function chooseBotMove(lines, legal, level, rand, best) {
+    rand = rand || Math.random;
+    legal = (legal || []).filter(Boolean);
+    if (!legal.length) return null;
+    const ok = new Set(legal);
+    const any = () => legal[Math.min(legal.length - 1, Math.floor(rand() * legal.length))];
+    if (level.randomChance && rand() < level.randomChance) return any();
+    if (level.weights) {
+      const options = [];
+      for (const l of lines || []) {
+        const u = l && l.pv && l.pv[0];
+        if (u && ok.has(u) && !options.includes(u)) options.push(u);
+        if (options.length >= level.weights.length) break;
+      }
+      if (options.length) {
+        const w = options.map((_, i) => level.weights[i]);
+        let r = rand() * w.reduce((a, b) => a + b, 0);
+        for (let i = 0; i < options.length; i++) { r -= w[i]; if (r < 0) return options[i]; }
+        return options[options.length - 1];
+      }
+    }
+    if (best && ok.has(best)) return best;
+    const first = (lines || []).find(l => l && l.pv && ok.has(l.pv[0]));
+    return first ? first.pv[0] : any();
+  }
+
+  /* Taking back in a game against the computer goes back to the human's turn, undoing the
+     computer's reply too. Returns the new number of moves, or -1 when there is nothing to take back. */
+  function botUndoTarget(plies, humanColour) {
+    const humanToMove = (plies % 2 === 0) === (humanColour === 'w');
+    const target = humanToMove ? plies - 2 : plies - 1;
+    return target >= (humanColour === 'w' ? 0 : 1) ? target : -1;
+  }
+
+  /* Games between the two players only: games against the computer never count here. */
+  const isDuel = g => !!g && g.mode !== 'computer';
+  function duelTally(games) {
+    const t = { blue: 0, coral: 0, draw: 0 };
+    for (const g of games) if (isDuel(g) && g.result && t[g.result] !== undefined) t[g.result]++;
+    return t;
+  }
+  /* Finished games against the computer, by the human who played. */
+  function botRecord(games) {
+    const out = { blue: { played: 0, won: 0, lost: 0, drawn: 0 }, coral: { played: 0, won: 0, lost: 0, drawn: 0 } };
+    for (const g of games) {
+      if (!g || g.mode !== 'computer' || !g.bot || !g.result || !out[g.bot.side]) continue;
+      const human = g.bot.side === 'blue' ? 'coral' : 'blue', r = out[human];
+      r.played++;
+      if (g.result === 'draw') r.drawn++;
+      else if (g.result === human) r.won++;
+      else r.lost++;
+    }
+    return out;
+  }
+
   /* ---------- engine ---------- */
 
   class Engine {
-    constructor(url, timeout) {
+    /* makeWorker(url) is for tests; the browser uses a real Worker */
+    constructor(url, timeout, makeWorker) {
       this.url = url || './stockfish.js';
       this.timeout = timeout || TIMEOUT;
+      this.makeWorker = makeWorker || null;
       this.worker = null;
       this.chain = Promise.resolve();
       this.onLine = null;
@@ -502,7 +575,7 @@
 
     async start() {
       if (this.worker) return;
-      this.worker = new Worker(this.url);
+      this.worker = this.makeWorker ? this.makeWorker(this.url) : new Worker(this.url);
       this.worker.onmessage = e => { if (this.onLine) this.onLine(String(e.data)); };
       this.worker.onerror = e => { if (e.preventDefault) e.preventDefault(); if (this.onFail) this.onFail(); };
       await this.ask(['uci'], l => l === 'uciok');
@@ -514,24 +587,52 @@
       this.worker = null;
     }
 
-    /* Best lines for a position, one search at a time. */
-    search(fen, opts) {
-      const o = Object.assign({ depth: DEPTH, movetime: MOVETIME }, opts);
-      const run = async () => {
-        await this.start();
-        const lines = [];
-        await this.ask([`position fen ${fen}`, `go depth ${o.depth} movetime ${o.movetime}`], l => {
-          const info = parseInfo(l);
-          if (info) lines[info.multipv - 1] = info;
-          return l.startsWith('bestmove');
-        });
-        const out = lines.filter(Boolean);
-        if (!out.length) throw new Error('engine gave no lines');
-        return out;
-      };
+    /* Run one job after the ones already asked for. */
+    queue(run) {
       const result = this.chain.then(run);
       this.chain = result.catch(() => {});
       return result;
+    }
+
+    /* One search, not queued: {best, lines}. opts.options are UCI options set first, e.g. {'Skill Level': 5}. */
+    async go(fen, o) {
+      await this.start();
+      const set = Object.keys(o.options || {}).map(k => `setoption name ${k} value ${o.options[k]}`);
+      if (set.length) await this.ask(set.concat('isready'), l => l === 'readyok');
+      const lines = [];
+      let best = null;
+      await this.ask([`position fen ${fen}`, `go depth ${o.depth} movetime ${o.movetime}`], l => {
+        const info = parseInfo(l);
+        if (info) lines[info.multipv - 1] = info;
+        if (!l.startsWith('bestmove')) return false;
+        best = l.split(/\s+/)[1] || null;
+        return true;
+      });
+      return { best: best && best !== '(none)' ? best : null, lines: lines.filter(Boolean) };
+    }
+
+    /* Best lines for a position, one search at a time. */
+    search(fen, opts) {
+      const o = Object.assign({ depth: DEPTH, movetime: MOVETIME }, opts);
+      return this.queue(async () => {
+        const out = (await this.go(fen, o)).lines;
+        if (!out.length) throw new Error('engine gave no lines');
+        return out;
+      });
+    }
+
+    /* The engine's own move and its lines, for the computer opponent. */
+    think(fen, opts) {
+      const o = Object.assign({ depth: DEPTH, movetime: MOVETIME }, opts);
+      return this.queue(() => this.go(fen, o));
+    }
+
+    /* Set a UCI option, in turn with the searches. */
+    option(name, value) {
+      return this.queue(async () => {
+        await this.start();
+        await this.ask([`setoption name ${name} value ${value}`, 'isready'], l => l === 'readyok');
+      });
     }
 
     /* Analyse a whole game. opts: {onProgress(i, total), cancelled()} -> analysis, or null if cancelled. */
@@ -554,6 +655,6 @@
   return {
     winPct, whiteWin, parseInfo, exchange, see, isFork, classify, analyse, goodMoves, goodText, goodMoment,
     replyWords, standardNotes, themeCounts, difficulty, moveNumber, moveFacts, phrase, because, slipText, ordinal,
-    THEMES, Engine
+    THEMES, Engine, LEVELS, LEVEL_IDS, chooseBotMove, botUndoTarget, isDuel, duelTally, botRecord
   };
 });

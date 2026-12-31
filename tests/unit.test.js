@@ -199,3 +199,118 @@ test('store: settings never sent from here give way; new games are created once'
   assert.strictEqual(server.writes[1][0], 'update');
   assert.ok(server.writes[1][2] > 0, 'written on top of a revision');
 });
+
+/* ---------- the computer opponent ---------- */
+/* a small seeded random number generator, so the picks are the same on every run */
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const START_LEGAL = C.legalMoves(C.init()).map(C.moveToUci);
+const TOP3 = [{ multipv: 1, pv: ['e2e4'], cp: 30 }, { multipv: 2, pv: ['d2d4'], cp: 25 }, { multipv: 3, pv: ['g1f3'], cp: 20 }];
+
+test('levels: five, in order, each step stronger', () => {
+  assert.deepStrictEqual(Coach.LEVEL_IDS, ['beginner', 'easy', 'medium', 'hard', 'expert']);
+  const L = Coach.LEVEL_IDS.map(id => Coach.LEVELS[id]);
+  for (const l of L) {
+    assert.ok(typeof l.name === 'string' && l.name && typeof l.about === 'string' && l.about);
+    assert.ok(Number.isInteger(l.depth) && l.depth >= 1);
+    assert.ok(l.movetime > 0 && l.movetime <= 1500, 'about a second at most');
+    assert.ok(Number.isInteger(l.skill) && l.skill >= 0 && l.skill <= 20);
+    assert.ok(l.multipv >= 1 && l.multipv <= 3);
+    assert.ok(l.randomChance >= 0 && l.randomChance < .5);
+    assert.ok(l.minThinkMs >= 600, 'never snaps back instantly');
+    assert.ok(!l.weights || (l.weights.length <= l.multipv && l.weights.every(w => w > 0)));
+  }
+  for (let i = 1; i < L.length; i++) {
+    assert.ok(L[i].depth >= L[i - 1].depth, 'depth grows');
+    assert.ok(L[i].skill >= L[i - 1].skill, 'skill grows');
+    assert.ok(L[i].randomChance <= L[i - 1].randomChance, 'fewer random moves');
+  }
+  assert.ok(Coach.LEVELS.beginner.randomChance >= .3 && Coach.LEVELS.beginner.randomChance <= .45, 'beginner is gentle, not pure chaos');
+  assert.ok(Coach.LEVELS.beginner.depth <= 2);
+  assert.strictEqual(Coach.LEVELS.expert.skill, 20);
+  assert.strictEqual(Coach.LEVELS.expert.randomChance, 0);
+});
+
+test('chooseBotMove: always a legal move, null with none', () => {
+  const junk = [{ pv: ['e7e5'] }, null, { pv: [] }, { pv: ['e2e4'] }];
+  for (const id of Coach.LEVEL_IDS) {
+    const rand = seeded(7);
+    for (let i = 0; i < 300; i++) {
+      const m = Coach.chooseBotMove(i % 2 ? junk : TOP3, START_LEGAL, Coach.LEVELS[id], rand, i % 3 ? 'a7a6' : 'e2e4');
+      assert.ok(START_LEGAL.includes(m), `${id}: ${m}`);
+    }
+    assert.strictEqual(Coach.chooseBotMove(TOP3, [], Coach.LEVELS[id], rand, 'e2e4'), null);
+  }
+  assert.strictEqual(Coach.chooseBotMove([], ['h2h3'], Coach.LEVELS.expert, seeded(1), null), 'h2h3', 'the only move');
+});
+
+test('chooseBotMove: the strong levels play the engine move', () => {
+  for (const id of ['medium', 'hard', 'expert']) {
+    const rand = seeded(3);
+    for (let i = 0; i < 50; i++) assert.strictEqual(Coach.chooseBotMove(TOP3, START_LEGAL, Coach.LEVELS[id], rand, 'c2c4'), 'c2c4', id);
+    assert.strictEqual(Coach.chooseBotMove(TOP3, START_LEGAL, Coach.LEVELS[id], rand, 'e7e5'), 'e2e4', 'illegal bestmove: first line');
+    assert.strictEqual(Coach.chooseBotMove(TOP3, START_LEGAL, Coach.LEVELS[id], rand, null), 'e2e4');
+  }
+});
+
+test('chooseBotMove: beginner and easy mix random moves with the top lines', () => {
+  const count = (id, seed, n) => {
+    const rand = seeded(seed), out = {};
+    for (let i = 0; i < n; i++) { const m = Coach.chooseBotMove(TOP3, START_LEGAL, Coach.LEVELS[id], rand, 'e2e4'); out[m] = (out[m] || 0) + 1; }
+    return out;
+  };
+  const n = 4000, b = count('beginner', 11, n), e = count('easy', 12, n);
+  const outside = c => Object.keys(c).filter(m => !['e2e4', 'd2d4', 'g1f3'].includes(m)).reduce((s, m) => s + c[m], 0) / n;
+  /* a random legal move lands outside the top three 17 times in 20 */
+  const expect = l => Coach.LEVELS[l].randomChance * 17 / 20;
+  assert.ok(Math.abs(outside(b) - expect('beginner')) < .03, `beginner outside top three: ${outside(b)}`);
+  assert.ok(Math.abs(outside(e) - expect('easy')) < .03, `easy outside top three: ${outside(e)}`);
+  assert.ok(b.d2d4 > n * .15 && b.g1f3 > n * .15, 'beginner spreads its picks over the top lines');
+  assert.ok(e.e2e4 > e.d2d4 && e.d2d4 > e.g1f3, 'easy prefers the better lines');
+  assert.deepStrictEqual(count('beginner', 11, 50), count('beginner', 11, 50), 'same seed, same picks');
+});
+
+test('undo against the computer goes back to the human turn', () => {
+  const t = Coach.botUndoTarget;
+  /* human White */
+  assert.strictEqual(t(0, 'w'), -1, 'nothing played');
+  assert.strictEqual(t(1, 'w'), 0, 'computer still thinking: take back the human move');
+  assert.strictEqual(t(2, 'w'), 0, 'take back the reply and the move');
+  assert.strictEqual(t(3, 'w'), 2);
+  assert.strictEqual(t(4, 'w'), 2);
+  /* human Black: the computer's first move stays */
+  assert.strictEqual(t(0, 'b'), -1, 'computer to move first');
+  assert.strictEqual(t(1, 'b'), -1, 'only the computer has moved');
+  assert.strictEqual(t(2, 'b'), 1);
+  assert.strictEqual(t(3, 'b'), 1);
+  assert.strictEqual(t(5, 'b'), 3);
+  for (let n = 0; n < 12; n++) for (const c of ['w', 'b']) {
+    const to = t(n, c);
+    if (to >= 0) assert.strictEqual(to % 2 === 0, c === 'w', `after undo it is the human's turn (${n}, ${c})`);
+  }
+});
+
+test('who won counts only games between the two players', () => {
+  const games = [
+    { mode: 'table', result: 'blue' }, { mode: 'apart', result: 'coral' }, { mode: 'table', result: 'draw' }, { mode: 'table', result: null },
+    { mode: 'computer', bot: { side: 'blue', level: 'beginner' }, result: 'blue' },
+    { mode: 'computer', bot: { side: 'blue', level: 'beginner' }, result: 'coral' },
+    { mode: 'computer', bot: { side: 'coral', level: 'hard' }, result: 'coral' },
+    { mode: 'computer', bot: { side: 'coral', level: 'hard' }, result: 'draw' },
+    { mode: 'computer', bot: { side: 'coral', level: 'hard' }, result: null }
+  ];
+  assert.deepStrictEqual(Coach.duelTally(games), { blue: 1, coral: 1, draw: 1 });
+  assert.strictEqual(games.filter(Coach.isDuel).length, 4);
+  assert.deepStrictEqual(Coach.botRecord(games), {
+    coral: { played: 2, won: 1, lost: 1, drawn: 0 },
+    blue: { played: 2, won: 0, lost: 1, drawn: 1 }
+  });
+});

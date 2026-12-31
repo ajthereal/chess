@@ -81,6 +81,7 @@ svg.piece{display:block;width:100%;height:100%}
 .phead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .pname{font:400 28px var(--big)}
 .badge{background:var(--yellow);color:var(--ink);border-radius:14px;padding:2px 12px;font-weight:800;font-size:14px}
+.badge.think{animation:pulse 1.2s infinite}
 .clock{margin-left:auto;font:400 46px/1 var(--big);font-variant-numeric:tabular-nums;padding:2px 10px;border-radius:14px}
 .clock.low{background:var(--yellow);color:var(--ink);animation:pulse 1s infinite}
 @keyframes pulse{50%{opacity:.6}}
@@ -104,6 +105,12 @@ button.mv.cur{background:var(--yellow)}
 .ask span{flex:1 1 100%}
 .ask button{flex:1 1 0;min-height:44px;padding:0 8px}
 .ask button:not(.yellow){background:#f7e0b5}
+.ask.inline{flex-wrap:nowrap}
+.ask.inline span{flex:1 1 auto;font-size:15px}
+.ask.inline button{flex:none;padding:0 16px}
+#s-play.land .ask.inline{flex-wrap:wrap}
+#s-play.land .ask.inline span{flex:1 1 100%}
+#s-play.land .ask.inline button{flex:1 1 auto}
 #net{font-size:13px;font-weight:800;flex:none}
 #s-play.land{flex-direction:row}
 #s-play.land .panel{padding:12px 10px}
@@ -236,6 +243,7 @@ textarea{width:100%;min-height:80px;border:0;border-radius:14px;padding:12px;bac
 .seg button.blue[aria-pressed=true],.seg button.coral[aria-pressed=true]{background:var(--team);color:var(--on)}
 .label{font-weight:800}
 .seg.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.seg.auto button{flex:1 1 auto}
  @media (max-height:900px){.box{gap:7px;padding-top:14px}.box button{min-height:44px}.box h2{font-size:26px}}
 .promo{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .promo button{height:80px;padding:6px;border-radius:18px}
@@ -338,6 +346,13 @@ const path = id => 'games/' + id;
 const moveCount = g => Math.ceil(g.moves.length / 2);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
 const WEEK = 7 * 864e5;
+/* games against the computer: bot.side is the player slot the computer takes, the rival of the human */
+const botOf = g => (g && g.mode === 'computer' && g.bot && isPlayer(g.bot.side) && Coach.LEVEL_IDS.includes(g.bot.level) ? g.bot : null);
+const isBot = (g, p) => { const b = botOf(g); return !!b && b.side === p; };
+const humanOf = g => rival(botOf(g).side);
+const botName = level => `Computer \u00b7 ${Coach.LEVELS[level].name}`;
+/* the name for a side in this game: the computer's slot shows the computer */
+const nameOf = (g, p) => (isBot(g, p) ? botName(g.bot.level) : NAMES[p]);
 
 /* ---------- games and saved data ---------- */
 const replays = new Map();
@@ -352,14 +367,16 @@ function replayOf(moves) {
 function validGame(g) {
   return !!g && Array.isArray(g.moves) && g.moves.every(m => typeof m === 'string') &&
     isPlayer(g.white) && [null, 'blue', 'coral', 'draw'].includes(g.result) &&
-    !!g.clock && !!g.tc && typeof g.startedAt === 'number' && replayOf(g.moves).hist.length === g.moves.length;
+    !!g.clock && !!g.tc && typeof g.startedAt === 'number' && (g.mode !== 'computer' || !!botOf(g)) &&
+    replayOf(g.moves).hist.length === g.moves.length;
 }
 const store = Store.create({ validate: (p, doc) => !p.startsWith('games/') || validGame(doc) });
 const allGames = () => store.list('games').filter(validGame).sort((a, b) => b.startedAt - a.startedAt);
 const finished = () => allGames().filter(g => g.result);
 const practice = () => store.list('practice');
 
-const DEFAULTS = { v: 1, mode: 'table', tc: { min: 10, inc: 0, extra: 0 }, apartTc: { min: 0, inc: 0, extra: 0 }, flip: true, sound: true, skin: 'classic' };
+const DEFAULTS = { v: 1, mode: 'table', tc: { min: 10, inc: 0, extra: 0 }, apartTc: { min: 0, inc: 0, extra: 0 }, flip: true, sound: true, skin: 'classic',
+  botWho: null, botColour: 'white', botLevel: { blue: 'beginner', coral: 'beginner' } };
 const settings = () => Object.assign({}, DEFAULTS, store.get('settings/main'));
 const saveSettings = patch => store.set('settings/main', Object.assign(settings(), patch, { updatedAt: Date.now() }), { delay: 1500 });
 /* ---------- the two sides ---------- */
@@ -683,13 +700,8 @@ function paceServer() {
 }
 
 /* ---------- home ---------- */
-function tally(list) {
-  const t = { blue: 0, coral: 0, draw: 0 };
-  for (const g of list) if (g.result) t[g.result]++;
-  return t;
-}
 function facts() {
-  const done = finished(), out = [];
+  const done = finished().filter(Coach.isDuel), out = [];
   if (done.length) {
     const winner = done[0].result;
     if (winner !== 'draw') {
@@ -716,12 +728,12 @@ function underWay() {
   return allGames().filter(x => !x.result && x.mode === 'apart').sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
 }
 function renderHome() {
-  const t = tally(allGames());
+  const t = Coach.duelTally(allGames());
   $('scoreCoral').textContent = t.coral;
   $('scoreBlue').textContent = t.blue;
   $('draws').textContent = t.draw ? plural(t.draw, 'draw') : '';
   const list = facts();
-  $('fact').textContent = list.length ? list[factIndex % list.length] : finished().length ? '' : 'Your first finished game goes on the board';
+  $('fact').textContent = list.length ? list[factIndex % list.length] : finished().some(Coach.isDuel) ? '' : 'Your first finished game goes on the board';
   const g = underWay();
   let label = 'Play';
   if (g) label = g.mode === 'apart' && me() ? (turnPlayer(g) === me() ? 'Your move' : `Waiting for ${NAMES[turnPlayer(g)]}`) : 'Continue game';
@@ -799,30 +811,43 @@ function openNewSheet() {
   const s = settings();
   const last = allGames()[0];
   form = {
-    where: device === 'both' ? 'table' : isPlayer(device) && dbState === 'on' ? 'apart' : s.mode, white: last ? rival(last.white) : 'blue', who: me(),
-    tc: Object.assign({}, s.tc), apartTc: Object.assign({}, s.apartTc), flip: s.flip, sound: s.sound, skin: s.skin === 'wizard' ? 'wizard' : 'classic'
+    /* the last choice on this device wins for the computer: settings/main is shared by every device */
+    where: store.local('lastWhere') === 'computer' ? 'computer' : device === 'both' ? 'table' : isPlayer(device) && dbState === 'on' ? 'apart' : s.mode === 'apart' ? 'apart' : 'table', white: last ? rival(last.white) : 'blue', who: me(),
+    tc: Object.assign({}, s.tc), apartTc: Object.assign({}, s.apartTc), flip: s.flip, sound: s.sound, skin: s.skin === 'wizard' ? 'wizard' : 'classic',
+    /* against the computer: this device's player, else whoever played it last time */
+    human: isPlayer(device) ? device : isPlayer(s.botWho) ? s.botWho : 'blue',
+    colour: ['white', 'black', 'random'].includes(s.botColour) ? s.botColour : 'white',
+    levels: Object.assign({ blue: 'beginner', coral: 'beginner' }, s.botLevel)
   };
+  for (const p of PLAYERS) if (!Coach.LEVEL_IDS.includes(form.levels[p])) form.levels[p] = 'beginner';
   drawNewSheet();
 }
 function drawNewSheet() {
   if (!form) return;
   if (dbState !== 'on' && form.where === 'apart') form.where = 'table';
-  const apart = form.where === 'apart', tc = apart ? form.apartTc : form.tc;
-  const seg = (key, options, current, cls) => `<div class="seg${key === 'min' ? ' three' : ''}">${options.map(([value, label, extra]) =>
+  const apart = form.where === 'apart', vsBot = form.where === 'computer', tc = apart ? form.apartTc : form.tc;
+  const seg = (key, options, current, cls) => `<div class="seg${key === 'min' || key === 'level' ? ' three' : key === 'where' ? ' auto' : ''}">${options.map(([value, label, extra]) =>
     `<button class="${cls ? value : ''}" data-act="pick" data-key="${key}" data-value="${value}" aria-pressed="${value === current}" ${extra || ''}>${label}</button>`).join('')}</div>`;
   const why = dbState === 'on' ? '' : NO_APART;
   const scroll = $('sheet').firstChild ? $('sheet').firstChild.scrollTop : 0;
+  const level = form.levels[form.human];
+  const players = `<div class="label">Who plays White?</div>${seg('white', PLAYERS.map(p => [p, NAMES[p]]), form.white, true)}`;
+  const computer = `<div class="label">Who is playing?</div>${seg('human', PLAYERS.map(p => [p, NAMES[p]]), form.human, true)}
+    <div class="label">Your colour</div>${seg('colour', [['white', 'White'], ['black', 'Black'], ['random', 'Random']], form.colour)}
+    <div class="label">Level</div>${seg('level', Coach.LEVEL_IDS.map(l => [l, Coach.LEVELS[l].name]), level)}
+    <p class="small">${Coach.LEVELS[level].about}</p>`;
+  const clock = `<div class="label">Clock, in minutes</div>${seg('min', [[0, 'No clock'], [5, '5'], [10, '10'], [15, '15'], [30, '30']], tc.min)}
+    ${tc.min ? `<div class="label">Seconds added after each move</div>${seg('inc', [[0, '0'], [5, '5'], [10, '10']], tc.inc)}
+    <div class="label">Give ${NAMES[helped()]} more time</div>${seg('extra', [[0, 'Same'], [2, '+2 min'], [5, '+5 min'], [10, '+10 min']], tc.extra)}` : ''}`;
   openSheet('new', `<h2>New game</h2>
     <div class="label">Where are you?</div>
-    ${seg('where', [['table', 'Same table'], ['apart', 'Apart, two devices', dbState === 'on' ? '' : 'disabled']], form.where)}
+    ${seg('where', [['table', 'Same table'], ['apart', 'Apart, two devices', dbState === 'on' ? '' : 'disabled'], ['computer', 'Play the computer']], form.where)}
     ${why ? `<p class="small">${why}</p>` : ''}
     ${apart ? `<div class="label">Who is on this device?</div>${seg('who', PLAYERS.map(p => [p, NAMES[p]]), form.who, true)}` : ''}
-    <div class="label">Who plays White?</div>${seg('white', PLAYERS.map(p => [p, NAMES[p]]), form.white, true)}
+    ${vsBot ? computer : players}
     <div class="label">Board</div>${seg('skin', [['classic', 'Classic'], ['wizard', 'Wizard 3D']], form.skin)}
-    <div class="label">Clock, in minutes</div>${seg('min', [[0, 'No clock'], [5, '5'], [10, '10'], [15, '15'], [30, '30']], tc.min)}
-    ${tc.min ? `<div class="label">Seconds added after each move</div>${seg('inc', [[0, '0'], [5, '5'], [10, '10']], tc.inc)}
-    <div class="label">Give ${NAMES[helped()]} more time</div>${seg('extra', [[0, 'Same'], [2, '+2 min'], [5, '+5 min'], [10, '+10 min']], tc.extra)}` : ''}
-    ${apart ? '' : `<div class="label">Turn pieces to face each player</div>${seg('flip', [[true, 'On'], [false, 'Off']], form.flip)}`}
+    ${vsBot ? '' : clock}
+    ${apart || vsBot ? '' : `<div class="label">Turn pieces to face each player</div>${seg('flip', [[true, 'On'], [false, 'Off']], form.flip)}`}
     <div class="label">Sound</div>${seg('sound', [[true, 'On'], [false, 'Off']], form.sound)}
     <button class="yellow" data-act="start" ${apart && !form.who ? 'disabled' : ''}>Start</button>
     <button data-act="close">Cancel</button>`);
@@ -832,6 +857,7 @@ function pick(key, value) {
   const apart = form.where === 'apart';
   if (key === 'min' || key === 'inc' || key === 'extra') (apart ? form.apartTc : form.tc)[key] = Number(value);
   else if (key === 'flip' || key === 'sound') form[key] = value === 'true';
+  else if (key === 'level') form.levels[form.human] = Coach.LEVEL_IDS.includes(value) ? value : 'beginner';
   else form[key] = value;
   drawNewSheet();
 }
@@ -847,12 +873,13 @@ function setAside() {
 function startGame(o) {
   if (job && job.quiet) job.cancel = true;
   setAside();
-  const tc = o.tc, now = Date.now(), base = tc.min * 60000;
+  const tc = o.mode === 'computer' ? { min: 0, inc: 0, extra: 0 } : o.tc, now = Date.now(), base = tc.min * 60000;
   const g = {
     v: 1, mode: o.mode, startedAt: now, endedAt: null, updatedAt: now, white: o.white, moves: [], result: null, how: null,
     tc: copy(tc), clock: { blue: base, coral: base }, plies: 0, note: '', review: null, lesson: null
   };
   if (o.skin === 'wizard') g.skin = 'wizard';
+  if (o.mode === 'computer') g.bot = { side: o.bot.side, level: o.bot.level };
   if (tc.min) g.clock[helped()] += tc.extra * 60000;
   const id = newId();
   if (o.mode === 'apart') {
@@ -864,10 +891,15 @@ function startGame(o) {
   openPlay(id);
 }
 function startFromForm() {
-  const apart = form.where === 'apart';
+  const apart = form.where === 'apart', vsBot = form.where === 'computer';
   if (apart) setSide(form.who);
-  saveSettings({ mode: form.where, tc: form.tc, apartTc: form.apartTc, flip: form.flip, sound: form.sound, skin: form.skin });
+  store.setLocal('lastWhere', form.where);
+  saveSettings({ mode: form.where, tc: form.tc, apartTc: form.apartTc, flip: form.flip, sound: form.sound, skin: form.skin, botWho: form.human, botColour: form.colour, botLevel: form.levels });
   const o = { mode: form.where, white: form.white, tc: apart ? form.apartTc : form.tc, skin: form.skin };
+  if (vsBot) {
+    const colour = form.colour === 'random' ? (Math.random() < .5 ? 'white' : 'black') : form.colour;
+    Object.assign(o, { white: colour === 'white' ? form.human : rival(form.human), bot: { side: rival(form.human), level: form.levels[form.human] } });
+  }
   closeSheet();
   startGame(o);
 }
@@ -895,6 +927,7 @@ function openPlay(id, fromHistory) {
   bubble = null;
   justSent = false;
   seenState = null;
+  stopThinking();
   $('result').hidden = true;
   if (fromHistory) { view = { name: 'play', id: target }; show(); }
   else go('play', { id: target });
@@ -936,9 +969,10 @@ function saveGame(g, fields, base, delay) {
   if (draft && draft.id === id) store.setLocal('draft', null);
 }
 
-function play(uci) {
+function play(uci, byBot) {
   const g = playGame();
   if (!g || g.result) return;
+  if (!byBot && botTurn(g)) return;
   const before = replayOf(g.moves);
   if (!C.uciToMove(before.state, uci)) return;
   const mover = turnPlayer(g), base = g.moves.slice(), next = copy(g);
@@ -956,7 +990,7 @@ function play(uci) {
   }
   if (rt) rt.paused = false;
   selected = -1;
-  saveGame(next, fields, base, g.mode === 'table' && !end ? 1500 : 0);
+  saveGame(next, fields, base, g.mode !== 'apart' && !end ? 1500 : 0);
   const h = replayOf(next.moves).hist[next.moves.length - 1];
   moveSound(g, h);
   renderPlay(lastAnimation(replayOf(next.moves)));
@@ -978,10 +1012,11 @@ function endGame(winner, how) {
 }
 function gameEnded(g) {
   if (store.local('current') === g.id) store.setLocal('current', null);
+  if (botOf(g)) stopBot();      /* frees its engine before the lesson check starts its own */
   seenState = snapshotOf(g);
   sound('win');
   showResult(g);
-  if (g.skin === 'wizard' && g.result === 'coral' && !store.local('wizardNoteShown') && (g.mode === 'table' || me() === 'coral')) {
+  if (g.skin === 'wizard' && g.result === 'coral' && !store.local('wizardNoteShown') && (g.mode === 'table' || (g.mode === 'apart' && me() === 'coral'))) {
     setTimeout(() => {
       if (store.local('wizardNoteShown')) return;
       store.setLocal('wizardNoteShown', true);
@@ -990,12 +1025,18 @@ function gameEnded(g) {
   }
   setTimeout(() => startAnalysis(g.id, true), 3000);
 }
+/* how many moves the game has after Undo, or -1 when Undo has nothing to take back */
+function undoTo(g) {
+  if (g.result || !g.moves.length) return -1;
+  return botOf(g) ? Coach.botUndoTarget(g.moves.length, colourOf(g, humanOf(g))) : g.moves.length - 1;
+}
 function undo() {
   const g = playGame();
-  if (!g || g.result || !g.moves.length) return;
+  if (!g || undoTo(g) < 0) return;
   const next = copy(g);
   if (g.tc.min) next.clock[turnPlayer(g)] = remaining(g, turnPlayer(g));
-  next.moves.pop();
+  next.moves = g.moves.slice(0, undoTo(g));
+  if (botOf(g)) stopThinking();
   next.review = next.lesson = null;
   selected = -1;
   rt = null;
@@ -1027,6 +1068,7 @@ function commitPause() {
 }
 function leavePlay() {
   commitPause();
+  stopBot();
   if (playBoard && playBoard.dispose) dropBoard();
   $('result').hidden = true;
   stopConfetti();
@@ -1041,11 +1083,76 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('online', () => { store.flush(); refresh(); });
 addEventListener('offline', () => refresh());
 
+/* ---------- play: the computer opponent ---------- */
+/* Its own engine, never the one that checks games for lessons. job: the position it is thinking about;
+   token changes whenever thinking is called off, so a late answer is never played. */
+const bot = { engine: null, job: null, token: 0, failed: null };
+const BOT_FAIL = "The computer couldn't think of a move. Tap Try again.";
+const botTurn = g => { const b = botOf(g); return b && !g.result && turnPlayer(g) === b.side ? b : null; };
+const botEngine = () => bot.engine || (bot.engine = new Coach.Engine('./stockfish.js', 15000));
+const pause = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
+/* wait while the board is still showing the last move (the Wizard board animates), at most a few seconds */
+async function boardSettled() {
+  for (let t = 0; t < 60 && playBoard && playBoard.anim; t++) await pause(100);
+}
+function stopThinking() {
+  bot.token++;
+  bot.job = null;
+  bot.failed = null;
+}
+function stopBot() {
+  stopThinking();
+  if (bot.engine) bot.engine.kill();
+  bot.engine = null;
+}
+/* called after every redraw: starts thinking once per position when it is the computer's turn */
+function scheduleBot(g) {
+  const b = botTurn(g);
+  if (!b) return;
+  const key = g.id + ':' + g.moves.length;
+  if ((bot.job && bot.job.key === key) || bot.failed === key) return;
+  const job = bot.job = { key, id: g.id, plies: g.moves.length, token: ++bot.token };
+  botMove(job, g.moves.slice(), b);
+}
+async function botMove(job, moves, b) {
+  const level = Coach.LEVELS[b.level], started = Date.now();
+  const state = replayOf(moves).state;
+  const legal = C.legalMoves(state).map(C.moveToUci);
+  let uci = null;
+  try {
+    const ask = movetime => botEngine().think(C.toFEN(state), { depth: level.depth, movetime, options: { 'Skill Level': level.skill, MultiPV: level.multipv } });
+    let found = await ask(level.movetime);
+    /* no lines at all: the search was cut short (a cold engine on a slow device), so give it longer once */
+    if (!found.lines.length) found = await ask(Math.max(1000, level.movetime * 3));
+    uci = Coach.chooseBotMove(found.lines, legal, level, Math.random, found.best);
+  } catch (e) {
+    console.warn('computer move failed', e && e.message);
+    if (bot.token === job.token) { if (bot.engine) bot.engine.kill(); bot.engine = null; }
+  }
+  await pause(level.minThinkMs - (Date.now() - started));
+  await boardSettled();
+  if (bot.token !== job.token || bot.job !== job) return;
+  bot.job = null;
+  const g = playGame();
+  if (!g || g.id !== job.id || g.moves.length !== job.plies || !botTurn(g)) return;
+  if (!uci || !legal.includes(uci)) { bot.failed = job.key; renderPlay(); return; }
+  play(uci, true);
+}
+function botRetry() {
+  bot.failed = null;
+  if (bot.engine) bot.engine.kill();
+  bot.engine = null;
+  if (view.name === 'play') renderPlay();
+}
+
 /* ---------- play: input ---------- */
 function blocked(g, sayWhy) {
   if (g.result) return true;
   if (g.mode === 'apart') {
     if (turnPlayer(g) !== me()) { if (sayWhy) toast(`Waiting for ${NAMES[turnPlayer(g)]}`); return true; }
+  } else if (botTurn(g)) {
+    if (sayWhy) toast(bot.failed === g.id + ':' + g.moves.length ? BOT_FAIL : 'The computer is thinking');
+    return true;
   } else if (rt && rt.paused) {
     if (sayWhy) toast('Paused. Tap Resume to keep playing.');
     return true;
@@ -1105,24 +1212,28 @@ function material(state, colour) {
 function moveRows(g, replay, current, buttons) {
   const tag = buttons ? 'button' : 'div';
   return replay.hist.map((h, i) => `<${tag} class="mv${i === current ? ' cur' : ''}" ${buttons ? `data-act="ply" data-ply="${i + 1}"` : ''}>
-    <span>${i % 2 ? '' : Math.floor(i / 2) + 1 + '.'}</span><b>${esc(h.san)}</b><span>${esc(NAMES[playerOf(g, h.color)])}: ${esc(h.text.toLowerCase())}</span></${tag}>`).join('');
+    <span>${i % 2 ? '' : Math.floor(i / 2) + 1 + '.'}</span><b>${esc(h.san)}</b><span>${esc(nameOf(g, playerOf(g, h.color)))}: ${esc(h.text.toLowerCase())}</span></${tag}>`).join('');
 }
 function panelHTML(g, p, replay, compact, rotated, wide) {
   const colour = colourOf(g, p), turn = !g.result && turnPlayer(g) === p, apart = g.mode === 'apart';
-  const mine = !apart || p === me();
+  const computer = isBot(g, p), failed = computer && turn && bot.failed === g.id + ':' + g.moves.length;
+  const mine = apart ? p === me() : !computer;
   const taken = capturedBy(replay, colour), diff = material(replay.state, colour);
   const last = replay.hist[replay.hist.length - 1];
   const check = turn && C.inCheck(replay.state);
-  const badge = !turn ? '' : apart ? (mine ? 'Your move' : 'Thinking') : rt && rt.paused ? 'Paused' : 'Your move';
-  let html = `<div class="pcol"><div class="phead"><span class="pname">${NAMES[p]}</span>${badge ? `<span class="badge">${badge}</span>` : ''}
+  const badge = !turn || failed ? '' : computer ? 'Thinking\u2026' : apart ? (mine ? 'Your move' : 'Thinking') : rt && rt.paused ? 'Paused' : 'Your move';
+  let html = `<div class="pcol"><div class="phead"><span class="pname">${esc(nameOf(g, p))}</span>${badge ? `<span class="badge${computer ? ' think' : ''}">${badge}</span>` : ''}
     ${bubble && bubble.by === p ? `<span class="bubble">${esc(bubble.text)}</span>` : ''}
     ${g.tc.min ? `<span class="clock" data-clock="${p}"></span>` : ''}</div>`;
-  html += `<div class="caps" aria-label="Captured pieces">${taken.map(t => `<i>${pieceSVG(t, C.other(colour), TEAM[rival(p)])}</i>`).join('')}${diff > 0 ? `<b>+${diff}</b>` : ''}${!taken.length && !g.moves.length ? `<span>${colour === 'w' ? 'You have White' : 'You have Black'}</span>` : !taken.length && !apart ? '<span>No captured pieces yet</span>' : ''}</div>`;
+  if (failed) return html + `<div class="ask inline" role="alert"><span>${BOT_FAIL}</span><button class="yellow" data-act="botRetry">Try again</button></div></div>`;
+  const firstWords = computer ? (colour === 'w' ? 'Plays White' : 'Plays Black') : colour === 'w' ? 'You have White' : 'You have Black';
+  html += `<div class="caps" aria-label="Captured pieces">${taken.map(t => `<i>${pieceSVG(t, C.other(colour), TEAM[rival(p)])}</i>`).join('')}${diff > 0 ? `<b>+${diff}</b>` : ''}${!taken.length && !g.moves.length ? `<span>${firstWords}</span>` : !taken.length && !apart ? '<span>No captured pieces yet</span>' : ''}</div>`;
   if (mine) {
-    if (last) html += `<div class="lastmove">${esc(last.color === colour ? 'You' : NAMES[rival(p)])}: ${esc(last.text)}</div>`;
-    else html += `<div class="lastmove">${turn ? 'Make the first move' : `${NAMES[rival(p)]} moves first`}</div>`;
+    if (last) html += `<div class="lastmove">${esc(last.color === colour ? 'You' : nameOf(g, rival(p)))}: ${esc(last.text)}</div>`;
+    else html += `<div class="lastmove">${turn ? 'Make the first move' : `${esc(nameOf(g, rival(p)))} moves first`}</div>`;
     if (check) html += '<div class="warn">Check! Your king is under attack.</div>';
   }
+  if (computer) return html + '</div>';
   if (apart && mine) {
     const other = NAMES[rival(p)];
     if (g.undoAsk && g.undoAsk.by !== p) html += `<div class="ask"><span>${other} wants to take back a move</span><button class="yellow" data-act="allow">Allow</button><button data-act="refuse">Not this time</button></div>`;
@@ -1140,8 +1251,8 @@ function panelHTML(g, p, replay, compact, rotated, wide) {
       <div id="net" role="status"></div>`;
   } else {
     const movesBtn = compact ? `<button data-act="moves" data-rot="${rotated}">Moves</button>` : '';
-    if (p === 'blue') {
-      html += `<div class="ctrls"><button data-act="undo" ${g.moves.length && !g.result ? '' : 'disabled'}>Undo</button>
+    if (botOf(g) || p === 'blue') {
+      html += `<div class="ctrls"><button data-act="undo" ${undoTo(g) >= 0 ? '' : 'disabled'}>Undo</button>
         ${g.tc.min ? `<button data-act="pause" ${g.moves.length && !g.result ? '' : 'disabled'}>${rt && rt.paused ? 'Resume' : 'Pause'}</button>` : ''}${movesBtn}<button data-act="menu">Menu</button></div>`;
     } else if (movesBtn) html += `<div class="ctrls">${movesBtn}</div>`;
   }
@@ -1202,8 +1313,9 @@ function renderPlay(animate) {
   if (!g) { if (view.name === 'play') go('home'); return; }
   syncClock(g);
   const board = boardFor(g);
-  const replay = replayOf(g.moves), state = replay.state, apart = g.mode === 'apart';
-  const bottom = apart ? me() : 'blue', top = rival(bottom);
+  const replay = replayOf(g.moves), state = replay.state, apart = g.mode === 'apart', vsBot = !!botOf(g);
+  /* against the computer the board faces the human, as on a device of one's own */
+  const bottom = apart ? me() : vsBot ? humanOf(g) : 'blue', top = rival(bottom);
   fit();
   const root = $('s-play');
   const last = replay.hist[replay.hist.length - 1];
@@ -1211,9 +1323,9 @@ function renderPlay(animate) {
   const flipBoard = colourOf(g, bottom) === 'b';
   if (board) board.draw(state, {
     flip: flipBoard,
-    table: !apart,
+    table: !apart && !vsBot,
     team: c => TEAM[playerOf(g, c)],
-    turned: c => !apart && settings().flip && playerOf(g, c) === 'coral',
+    turned: c => !apart && !vsBot && settings().flip && playerOf(g, c) === 'coral',
     last: last ? [last.from, last.to] : null,
     sel: selected,
     targets: selected >= 0 ? C.legalMoves(state).filter(m => m.from === selected).map(m => m.to) : null,
@@ -1222,7 +1334,7 @@ function renderPlay(animate) {
   root.querySelector('.under').hidden = !apart;
   const panels = [[$('p-top'), top], [$('p-bot'), bottom]];
   for (const [el, p] of panels) {
-    const rotated = !apart && p === 'coral';
+    const rotated = !apart && !vsBot && p === 'coral';
     const wide = !apart && !root.classList.contains('land') && el.clientWidth >= 560 && el.clientHeight >= 160;
     const compact = !wide && el.clientHeight < 330;
     el.className = `panel ${p}${!g.result && turnPlayer(g) === p ? ' turn' : ''}${rotated ? ' rot' : ''}${wide ? ' wide' : ''}`;
@@ -1241,6 +1353,7 @@ function renderPlay(animate) {
   drawNet();
   seenState = snapshotOf(g);
   setTitle(g);
+  scheduleBot(g);
 }
 function setTitle(g) {
   document.title = g.mode === 'apart' && !g.result && turnPlayer(g) === me() && g.moves.length ? 'Your move' : 'Duel Chess';
@@ -1362,21 +1475,24 @@ function refreshSoon() {
 function openMenu() {
   const g = playGame();
   if (!g) return;
-  const apart = g.mode === 'apart', over = !!g.result, s = settings();
-  const resign = p => `<button data-act="confirm" data-do="resign" data-p="${p}">${apart ? 'Resign' : 'Resign as ' + NAMES[p]}</button>`;
+  const apart = g.mode === 'apart', vsBot = !!botOf(g), over = !!g.result, s = settings();
+  const resign = p => `<button data-act="confirm" data-do="resign" data-p="${p}">${apart || vsBot ? 'Resign' : 'Resign as ' + NAMES[p]}</button>`;
+  /* against the computer: no draw offers, no turning pieces and no moving the game to two devices */
+  const ending = vsBot ? resign(humanOf(g))
+    : apart ? resign(me()) + `<button data-act="offerDraw" ${g.drawAsk ? 'disabled' : ''}>Offer a draw</button>` : resign('coral') + resign('blue') + '<button data-act="confirm" data-do="draw">Agree a draw</button>';
   openSheet('menu', `<h2>Menu</h2>
-    ${over ? '' : (apart ? resign(me()) + `<button data-act="offerDraw" ${g.drawAsk ? 'disabled' : ''}>Offer a draw</button>` : resign('coral') + resign('blue') + '<button data-act="confirm" data-do="draw">Agree a draw</button>')}
-    ${apart ? '' : `<button data-act="flip">Turn pieces to face each player: ${s.flip ? 'on' : 'off'}</button>`}
+    ${over ? '' : ending}
+    ${apart || vsBot ? '' : `<button data-act="flip">Turn pieces to face each player: ${s.flip ? 'on' : 'off'}</button>`}
     <button data-act="sound">Sound: ${s.sound ? 'on' : 'off'}</button>
     <button data-act="settings">Names, this device, family code</button>
-    ${over ? '' : apart ? '<button data-act="toTable">Continue here at one table</button>' : `<button data-act="toApart" ${dbState === 'on' ? '' : 'disabled'}>Continue apart</button>`}
+    ${over || vsBot ? '' : apart ? '<button data-act="toTable">Continue here at one table</button>' : `<button data-act="toApart" ${dbState === 'on' ? '' : 'disabled'}>Continue apart</button>`}
     <button data-act="new">New game</button>
     <button data-act="home">Home</button>
     <button class="yellow" data-act="close">Back to the game</button>`);
 }
 function convert(id, mode) {
   const g = store.get(path(id)) || store.local('draft');
-  if (!g) return;
+  if (!g || g.mode === 'computer') return;
   if (mode === 'apart') {
     if (dbState !== 'on') { toast(NO_APART); return; }
     if (!me()) { askDevice(() => convert(id, mode)); return; }
@@ -1548,7 +1664,7 @@ const HOW = { checkmate: 'by checkmate', time: 'on time', resign: 'by resignatio
 function resultWords(g) {
   if (!g.result) return 'Not finished';
   if (g.result === 'draw') return `Draw ${HOW[g.how] || ''}`.trim();
-  return `${NAMES[g.result]} won ${HOW[g.how] || ''}`.trim();
+  return `${nameOf(g, g.result)} won ${HOW[g.how] || ''}`.trim();
 }
 function kindLine(g) {
   const others = finished().filter(x => x.id !== g.id);
@@ -1556,19 +1672,19 @@ function kindLine(g) {
   return "Good game. Let's see what this one teaches you.";
 }
 function showResult(g) {
-  const apart = g.mode === 'apart', el = $('result');
+  const vsBot = !!botOf(g), apart = g.mode === 'apart', one = apart || vsBot, el = $('result');
   const half = (p, rotated) => {
     const headline = g.result === 'draw' ? `It's a draw ${HOW[g.how] || ''}`
-      : `${NAMES[g.result]} wins ${HOW[g.how] || ''}!`;
-    const line = g.result === p ? `${plural(moveCount(g), 'move')}. Well played.` : kindLine(g);
+      : `${nameOf(g, g.result)} wins ${HOW[g.how] || ''}!`;
+    const line = g.result === p ? `${plural(moveCount(g), 'move')}. Well played.` : (vsBot && g.how === 'resign' ? 'You resigned. ' : '') + kindLine(g);
     return `<div class="rhalf ${g.result === 'draw' ? '' : g.result}${rotated ? ' rot' : ''}" data-for="${p}"><h2>${esc(headline)}</h2><p>${esc(line)}</p>
       <div class="actions"><button class="yellow" data-act="lesson" data-id="${esc(g.id)}" ${g.result === 'draw' ? 'style="background:var(--ink);color:#fff"' : ''}>See our lesson</button>
       <button data-act="rematch" data-id="${esc(g.id)}">Rematch, swap colours</button><button data-act="home">Home</button></div></div>`;
   };
   const king = p => `<div data-king="${p}">${pieceSVG('K', colourOf(g, p), TEAM[p])}</div>`;
   const kings = g.result === 'draw' ? `<div class="kings two">${king('coral')}${king('blue')}</div>` : `<div class="kings">${king(g.result)}</div>`;
-  el.innerHTML = apart ? kings + half(me() || 'blue', false) : half('coral', true) + kings + half('blue', false);
-  el.className = `${g.result === 'draw' ? '' : g.result}${apart ? ' one' : innerWidth > innerHeight ? ' land' : ''}`;
+  el.innerHTML = one ? kings + half(vsBot ? humanOf(g) : me() || 'blue', false) : half('coral', true) + kings + half('blue', false);
+  el.className = `${g.result === 'draw' ? '' : g.result}${one ? ' one' : innerWidth > innerHeight ? ' land' : ''}`;
   el.hidden = false;
   confetti();
 }
@@ -1607,7 +1723,10 @@ function reviewOf(g) {
   if (!r.summary || !['w', 'b'].every(c => r.summary[c] && num(r.summary[c].strong) && num(r.summary[c].total) && r.summary[c].good)) return null;
   const fine = m => m && num(m.ply) && num(m.loss) && (m.side === 'w' || m.side === 'b') && Coach.THEMES[m.theme] &&
     typeof m.fen === 'string' && m.played && m.best && Array.isArray(m.good);
-  return Array.isArray(r.moments) && r.moments.every(fine) ? r : null;
+  if (!Array.isArray(r.moments) || !r.moments.every(fine)) return null;
+  /* against the computer only the human's moves become lesson points and puzzles */
+  const b = botOf(g);
+  return b ? Object.assign({}, r, { moments: r.moments.filter(m => playerOf(g, m.side) !== b.side) }) : r;
 }
 const canAnalyse = g => !!g && (g.result ? g.moves.length > 0 : g.moves.length >= 8);
 const getEngine = () => engine || (engine = new Coach.Engine('./stockfish.js'));
@@ -1679,7 +1798,8 @@ function earlierThemes(game) {
 const playersOf = g => ({ w: g.white, b: rival(g.white) });
 /* The lesson for a game: worked out here, unless someone has written notes into the game itself. */
 function lessonNotes(g, review) {
-  const notes = Coach.standardNotes(review, playersOf(g), NAMES, {
+  const names = Object.assign({}, NAMES, botOf(g) ? { [botOf(g).side]: nameOf(g, botOf(g).side) } : {});
+  const notes = Coach.standardNotes(review, playersOf(g), names, {
     level: family().level, earlier: earlierThemes(Object.assign({ id: view.id }, g)),
     winner: isPlayer(g.result) ? g.result : null, how: g.how
   });
@@ -1715,36 +1835,39 @@ function duration(g) {
   if (min < 1440) return `${Math.floor(min / 60)} h ${min % 60} min`;
   return plural(Math.round(min / 1440), 'day');
 }
-const whoColour = g => `${NAMES[g.white]} White, ${NAMES[rival(g.white)]} Black`;
+const whoColour = g => `${nameOf(g, g.white)} White, ${nameOf(g, rival(g.white))} Black`;
 const emptyState = (title, text) => `<div class="empty"><div class="art">${pieceSVG('N', 'w', TEAM.coral)}</div><h2>${title}</h2><p>${text}</p><button class="yellow" data-act="new">Start a game</button></div>`;
 
 function renderGames(root) {
-  const games = allGames(), t = tally(games), filter = view.filter || 'all';
+  const games = allGames(), together = games.filter(Coach.isDuel), t = Coach.duelTally(games), filter = view.filter || 'all';
   if (!games.length) {
     root.innerHTML = header('Games') + `<div class="wrap">${emptyState('No games yet', 'Every game you two play is kept here, with who won, how it ended and every move.')}</div>`;
     return;
   }
-  const test = { all: () => true, blue: g => g.result === 'blue', coral: g => g.result === 'coral', draw: g => g.result === 'draw', open: g => !g.result }[filter];
+  const vsBot = games.filter(g => botOf(g)), record = Coach.botRecord(vsBot);
+  const won = p => g => g.result === p && !isBot(g, p);
+  const test = { all: () => true, blue: won('blue'), coral: won('coral'), draw: g => g.result === 'draw', open: g => !g.result, computer: g => !!botOf(g) }[filter] || (() => true);
   let month = '', rows = '';
   for (const g of games.filter(test)) {
     const m = new Date(g.startedAt).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
     if (m !== month) { month = m; rows += `<h2>${m}</h2>`; }
     rows += `<button class="gamerow ${g.result || 'open'}${isPlayer(g.result) ? ' ' + g.result : ''}" data-act="review" data-id="${esc(g.id)}"><i></i><div>
       <b>${esc(resultWords(g))}</b>${dateWords(g.startedAt)}, ${timeWords(g.startedAt)}. ${whoColour(g)}.<br>${plural(moveCount(g), 'move')}, ${duration(g)}
-      ${g.mode === 'apart' ? '<span class="tag">Apart</span>' : ''}${reviewOf(g) ? '<span class="tag">Lesson ready</span>' : ''}</div></button>`;
+      ${g.mode === 'apart' ? '<span class="tag">Apart</span>' : ''}${botOf(g) ? '<span class="tag">vs Computer</span>' : ''}${reviewOf(g) ? '<span class="tag">Lesson ready</span>' : ''}</div></button>`;
   }
   const bar = p => `<span class="${p}" style="flex-grow:${t[p]}">${NAMES[p]} ${t[p]}</span>`;
   root.innerHTML = header('Games') + `<div class="wrap">
     <div class="h2h">${bar('coral')}${t.draw ? `<span style="flex-grow:${t.draw}">${t.draw}</span>` : ''}${bar('blue')}</div>
-    <p>${plural(games.length, 'game')}: ${NAMES.coral} won ${t.coral}, ${NAMES.blue} won ${t.blue}, ${plural(t.draw, 'draw')}, ${games.filter(g => !g.result).length} unfinished.</p>
-    <div class="chips">${[['all', 'All'], ['blue', `${NAMES.blue} won`], ['coral', `${NAMES.coral} won`], ['draw', 'Draws'], ['open', 'Unfinished']].map(([k, label]) => `<button data-act="filter" data-filter="${k}" aria-pressed="${k === filter}">${label}</button>`).join('')}</div>
+    ${together.length || !vsBot.length ? `<p>${plural(together.length, 'game')}${vsBot.length ? ' together' : ''}: ${NAMES.coral} won ${t.coral}, ${NAMES.blue} won ${t.blue}, ${plural(t.draw, 'draw')}, ${together.filter(g => !g.result).length} unfinished.</p>` : ''}
+    ${vsBot.length ? `<p id="botRecord">Against the computer: ${PLAYERS.filter(p => record[p].played).map(p => `${NAMES[p]} won ${record[p].won} of ${record[p].played}`).join(', ') || 'no finished games yet'}.</p>` : ''}
+    <div class="chips">${[['all', 'All'], ['blue', `${NAMES.blue} won`], ['coral', `${NAMES.coral} won`], ['draw', 'Draws'], ['open', 'Unfinished']].concat(vsBot.length ? [['computer', 'vs Computer']] : []).map(([k, label]) => `<button data-act="filter" data-filter="${k}" aria-pressed="${k === filter}">${label}</button>`).join('')}</div>
     ${rows || '<p class="flat">No games match this filter.</p>'}</div>`;
 }
 
 /* ---------- review ---------- */
 let reviewBoard = null, autoplay = null, confirmTimer = null;
 function stopAutoplay() { clearInterval(autoplay); autoplay = null; }
-function orientation(g) { return { flip: colourOf(g, g.mode === 'apart' && me() ? me() : 'blue') === 'b', team: c => TEAM[playerOf(g, c)] }; }
+function orientation(g) { return { flip: colourOf(g, botOf(g) ? humanOf(g) : g.mode === 'apart' && me() ? me() : 'blue') === 'b', team: c => TEAM[playerOf(g, c)] }; }
 function drawStatic(board, g, state, extra) {
   const check = C.inCheck(state) ? C.kingSquare(state.b, state.t) : -1;
   board.draw(state, Object.assign(orientation(g), { check }, extra));
@@ -1762,10 +1885,10 @@ function renderReview(root) {
     <p class="say" id="rsay"></p>
     <div class="stepper"><button data-act="first" aria-label="First move">|&lt;</button><button data-act="prev" aria-label="Previous move">&lt;</button><button data-act="next" aria-label="Next move">&gt;</button><button data-act="end" aria-label="Last move">&gt;|</button></div>
     <div class="slider"><input type="range" id="slider" min="0" max="${g.moves.length}" value="${view.ply}" aria-label="Move number">
-      <div class="marks">${review ? review.moments.map(m => `<button class="${playerOf(g, m.side)}" data-act="ply" data-ply="${m.ply + 1}" style="left:${(m.ply + 1) / g.moves.length * 100}%" aria-label="Key moment for ${NAMES[playerOf(g, m.side)]}, move ${Coach.moveNumber(m.ply)}"></button>`).join('') : ''}</div></div>
+      <div class="marks">${review ? review.moments.map(m => `<button class="${playerOf(g, m.side)}" data-act="ply" data-ply="${m.ply + 1}" style="left:${(m.ply + 1) / g.moves.length * 100}%" aria-label="Key moment for ${esc(nameOf(g, playerOf(g, m.side)))}, move ${Coach.moveNumber(m.ply)}"></button>`).join('') : ''}</div></div>
     <div class="row"><button id="bAuto" data-act="auto">${autoplay ? 'Stop' : 'Play it back'}</button>
       ${canAnalyse(g) ? '<button class="yellow" data-act="lesson">Our lesson</button>' : ''}</div>
-    ${g.result ? '' : `<div class="row"><button class="ink" data-act="continue">Continue</button>${g.mode === 'apart' ? '<button data-act="toTable">Continue here at one table</button>' : `<button data-act="toApart" ${dbState === 'on' ? '' : 'disabled'}>Continue apart</button>`}</div>`}
+    ${g.result ? '' : `<div class="row"><button class="ink" data-act="continue">Continue</button>${botOf(g) ? '' : g.mode === 'apart' ? '<button data-act="toTable">Continue here at one table</button>' : `<button data-act="toApart" ${dbState === 'on' ? '' : 'disabled'}>Continue apart</button>`}</div>`}
     <div class="flat moves" style="max-height:260px;flex:none" id="rmoves">${moveRows(g, replay, view.ply - 1, true) || '<p class="small" style="padding:0 12px">No moves yet.</p>'}</div>
     <div class="flat"><label class="label" for="note">What to remember</label><textarea id="note" maxlength="600" placeholder="Write one thing from this game">${esc(g.note || '')}</textarea></div>
     <button data-act="confirm" data-do="delete">Delete this game</button></div>`;
@@ -1785,12 +1908,12 @@ function drawReviewPly(animate) {
   const h = replay.hist[ply - 1];
   drawStatic(reviewBoard, g, replay.states[ply], { last: h ? [h.from, h.to] : null, animate });
   $('slider').value = ply;
-  $('rsay').textContent = h ? `${Coach.moveNumber(ply - 1)}. ${NAMES[playerOf(g, h.color)]}: ${h.text}` : 'The start of the game';
+  $('rsay').textContent = h ? `${Coach.moveNumber(ply - 1)}. ${nameOf(g, playerOf(g, h.color))}: ${h.text}` : 'The start of the game';
   if (review) {
     const whitePct = review.evals[ply], white = g.white;
     $('evalbar').innerHTML = `<span class="${white}" style="width:${Number(whitePct)}%"></span><span class="${rival(white)}" style="width:${100 - Number(whitePct)}%"></span>`;
     const lead = whitePct >= 50 ? white : rival(white), gap = Math.abs(whitePct - 50);
-    $('evaltext').textContent = gap < 8 ? 'About even' : `${NAMES[lead]} is ${gap < 25 ? 'a bit ahead' : gap < 45 ? 'well ahead' : 'winning'}`;
+    $('evaltext').textContent = gap < 8 ? 'About even' : `${nameOf(g, lead)} is ${gap < 25 ? 'a bit ahead' : gap < 45 ? 'well ahead' : 'winning'}`;
   }
   const rows = $('rmoves').querySelectorAll('button.mv');
   rows.forEach((r, i) => r.classList.toggle('cur', i === ply - 1));
@@ -1909,7 +2032,7 @@ function renderLesson(root) {
       </section>`;
   };
   const talkPly = notes.talk.ply;
-  root.innerHTML = head + `<h2>${esc(notes.headline)}</h2>${section('coral')}${section('blue')}
+  root.innerHTML = head + `<h2>${esc(notes.headline)}</h2>${PLAYERS.filter(p => !isBot(g, p)).map(section).join('')}
     <div class="flat"><h2>Talk about it together</h2><p>${esc(notes.talk.question)}</p><div class="boardwrap" id="tboard"></div>
     <p class="say" id="answer">${view.shown ? esc(notes.talk.answer) : ''}</p>
     ${view.shown ? '' : '<button class="yellow" data-act="answer">Show the answer</button>'}</div>
@@ -2071,7 +2194,7 @@ const actions = {
   local: () => { if (dbState !== 'off') playLocally(); enterHome(); },
   soundSettings: () => { saveSettings({ sound: !settings().sound }); openSettings(); },
   hideHint: () => { store.setLocal('hintSeen', true); $('hint').hidden = true; },
-  undo, pause: togglePause, menu: openMenu,
+  undo, pause: togglePause, menu: openMenu, botRetry,
   moves: b => {
     const g = playGame();
     openSheet('moves', `<h2>Moves</h2><div class="flat moves" style="max-height:50vh;flex:none">${moveRows(g, replayOf(g.moves), g.moves.length - 1) || '<p style="padding:0 12px">No moves yet.</p>'}</div><button class="yellow" data-act="close">Back to the game</button>`, b.dataset.rot === 'true');
@@ -2108,7 +2231,7 @@ const actions = {
     /* apart: if the other device already started the rematch, join that one */
     const already = g.mode === 'apart' && allGames().find(x => x.mode === 'apart' && !x.result && x.startedAt > g.startedAt);
     if (already) { join(already.id); return; }
-    startGame({ mode: g.mode, white: rival(g.white), tc: g.tc, skin: g.skin });
+    startGame({ mode: g.mode, white: rival(g.white), tc: g.tc, skin: g.skin, bot: botOf(g) });
   },
   filter: b => { view.filter = b.dataset.filter; renderPage(); },
   review: b => go('review', { id: b.dataset.id || view.id }),
